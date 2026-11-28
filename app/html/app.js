@@ -1292,15 +1292,17 @@
     if (tile.mode === 'live') return Date.now();
     if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : Date.now();
     const ct = tile.video.currentTime || 0;
-    // onSync gives the original (NTP) time of media time 0. Trust it whenever it
-    // lies within the recording: then the clock is right even if a camera started
-    // somewhere else than requested. Anything else means the device sent no
-    // original time, and we count from the requested start.
+    // 1. Where the camera says playback starts (Range of its PLAY answer): it starts
+    //    at the key frame before the requested time, often seconds earlier.
+    // 2. The stream's original (NTP) time of media time 0. On Axis recordings it was
+    //    seen 10-30 s too early, so it only helps when the camera gave no answer.
+    // 3. The requested time.
+    if (tile.cameraStart != null && cameraStartInRecording(tile)) {
+      return tile.cameraStart + (ct - (tile.baseCt ?? ct)) * 1000;
+    }
     if (tile.syncWall != null && syncInRecording(tile)) return tile.syncWall + ct * 1000;
-    // Next best: where the camera said it starts (PLAY answer), then where we asked it to.
-    const start = tile.cameraStart != null && cameraStartInRecording(tile) ? tile.cameraStart : tile.startWall;
-    if (tile.baseCt == null) return start;
-    return start + (ct - tile.baseCt) * 1000;
+    if (tile.baseCt == null) return tile.startWall;
+    return tile.startWall + (ct - tile.baseCt) * 1000;
   }
 
   function applyStreamAspect(tile) {

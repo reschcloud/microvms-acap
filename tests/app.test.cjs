@@ -1901,3 +1901,15 @@ test('changing the layout keeps the streams of tiles that keep their channel', a
   app.setLayout('1');
   assert.equal(app.state.tiles[0].pipeline, first);
 });
+
+test('the camera\'s PLAY answer wins over a stream clock that runs early', async () => {
+  const app = await browser();
+  app.route(() => recordings(1, recording('clip', fixtureTime, fixtureTime + 60000)));
+  await app.playAt(fixtureTime + 40000);
+  const tile = app.state.tiles[0];
+  tile.syncWall = fixtureTime - 15000 + 60000;                 // NTP inside the recording window, but early
+  tile.pipeline.rtsp.onPlay(['20261024T100030Z', '']);          // camera: key frame at +30 s
+  tile.baseCt = 0.5;
+  tile.video.currentTime = 2.5;
+  assert.equal(app.currentWall(tile), fixtureTime + 32000);
+});

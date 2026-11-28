@@ -73,3 +73,9 @@ The future part of the timeline was only slightly darker and easy to miss.
   With diagnostics on, the overlay shows requested start, camera answer and
   stream time side by side. A layout change keeps the streams of tiles that
   keep their channel; only new tiles join the shared time.
+- (after 0.5.9, from a screencast on the camera) The archive clock now prefers
+  the camera's PLAY answer over the stream's NTP time. Measured on the device:
+  a request for 13:38:10 was answered with 13:38:00.8 (the key frame before
+  it), while NTP mapped the same picture to 13:37:29; on another clip NTP was
+  15 s before the recording's start, which showed playback "where the timeline
+  has no recording". NTP remains the fallback when the camera sends no Range.
