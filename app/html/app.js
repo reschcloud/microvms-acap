@@ -954,7 +954,28 @@
   }
 
   /** RFC 2326 absolute time, e.g. 20261127T101500.250Z */
-  const rtspClock = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '');
+  // Whole seconds only ("20261128T153705Z"): a fraction may be ignored by the camera,
+  // which then plays from the start of the clip.
+  const rtspClock = (ms) => new Date(Math.floor(ms / 1000) * 1000).toISOString().replace(/\.\d+Z$/, 'Z').replace(/[-:]/g, '');
+
+  /** "20261128T153705Z" or "20261128T153705.250Z" -> ms, else null. */
+  function parseRtspClock(text) {
+    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\.\d+)?Z$/.exec(String(text || '').trim());
+    if (!m) return null;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + Math.round(Number(m[7] || 0) * 1000);
+  }
+
+  /**
+   * Where the camera says a recording session starts (Range of the PLAY answer):
+   * an absolute clock time, or an npt offset from the start of the recording.
+   */
+  function cameraPlayStart(range, rec) {
+    const first = Array.isArray(range) ? range[0] : null;
+    const clock = parseRtspClock(first);
+    if (clock != null) return clock;
+    const npt = Number(first);
+    return rec && first !== '' && first != null && Number.isFinite(npt) ? rec.start + npt * 1000 : null;
+  }
 
   /**
    * Axis plays recordings from an absolute time (Range: clock=…); the stream
@@ -1064,6 +1085,16 @@
     }, 15000);
 
     pipeline.onSync = (ntp) => { if (gen === tile.generation) tile.syncWall = ntp; };
+    tile.cameraStart = null;
+    pipeline.rtsp.onPlay = (range) => {
+      if (gen !== tile.generation || !tile.rec) return;
+      tile.cameraStart = cameraPlayStart(range, tile.rec);
+      if (tile.cameraStart != null && Math.abs(tile.cameraStart - tile.startWall) > 1500) {
+        console.info('Micro VMS: camera starts playback elsewhere than requested', {
+          requested: new Date(tile.startWall).toISOString(), camera: new Date(tile.cameraStart).toISOString(), range,
+        });
+      }
+    };
     pipeline.onServerClose = () => {
       if (gen !== tile.generation) return;
       if (tile.mode === 'playback' && tile.pendingSeek == null && tile.rec?.stop != null && Math.abs(currentWall(tile) - tile.rec.stop) < 2000) {
@@ -1252,6 +1283,11 @@
     return tile.syncWall >= rec.start - MIN && tile.syncWall <= recStop(rec) + MIN;
   }
 
+  function cameraStartInRecording(tile) {
+    const rec = tile.rec;
+    return !rec || (tile.cameraStart >= rec.start - MIN && tile.cameraStart <= recStop(rec) + MIN);
+  }
+
   function currentWall(tile = activeTile()) {
     if (tile.mode === 'live') return Date.now();
     if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : Date.now();
@@ -1261,8 +1297,10 @@
     // somewhere else than requested. Anything else means the device sent no
     // original time, and we count from the requested start.
     if (tile.syncWall != null && syncInRecording(tile)) return tile.syncWall + ct * 1000;
-    if (tile.baseCt == null) return tile.startWall;
-    return tile.startWall + (ct - tile.baseCt) * 1000;
+    // Next best: where the camera said it starts (PLAY answer), then where we asked it to.
+    const start = tile.cameraStart != null && cameraStartInRecording(tile) ? tile.cameraStart : tile.startWall;
+    if (tile.baseCt == null) return start;
+    return start + (ct - tile.baseCt) * 1000;
   }
 
   function applyStreamAspect(tile) {
@@ -2802,6 +2840,9 @@
       }
     } else {
       lines.push(t('info.recording'));
+      // Where playback really started: requested, camera answer, stream clock (NTP).
+      const hms = (ms) => (ms == null ? '–' : new Date(ms).toLocaleTimeString(window.I18N.lang || undefined));
+      lines.push(t('info.sync', { req: hms(tile.startWall), cam: hms(tile.cameraStart), ntp: hms(tile.syncWall) }));
     }
     lines.push(audioEnabled(tile) && info?.audioCodec ? t('info.audio', { codec: info.audioCodec }) : t('info.audio.off'));
     return lines;
@@ -3203,10 +3244,20 @@
     if (String(value) === String(state.layout) && state.zoomTile == null) return;
     state.zoomTile = null;
     const shared = sharedTime(activeTile());
+    // Tiles that keep their channel keep their stream: no reconnect, no jump.
+    const before = new Map(state.tiles.map((tile) => [tile, { channel: tile.channel, pipeline: tile.pipeline, mode: tile.mode }]));
     state.layout = value;
     store.set('layout', state.layout);
     applyLayout();
-    restoreSharedTime(shared);
+    const tiles = visibleTiles();
+    const fresh = tiles.filter((tile) => {
+      const was = before.get(tile);
+      const kept = was.channel === tile.channel && was.mode === tile.mode && tile.pendingSeek == null
+        && ((tile.pipeline && tile.pipeline === was.pipeline) || tile.mode === 'paused');
+      return !kept;
+    });
+    if (fresh.length === tiles.length) restoreSharedTime(shared);
+    else fresh.forEach((tile) => restoreTile(tile, shared));
     refreshRecordings();
     refreshActiveRecording();
   }

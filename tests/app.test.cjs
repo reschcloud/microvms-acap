@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1490,7 +1490,7 @@ test('playback asks the camera for the absolute start time, not a clip offset', 
   // The library would send npt=<offset>; the camera gets the wall time instead.
   app.state.pipeline.rtsp._enqueue({ method: 'PLAY', headers: { Range: 'npt=1200.25-' } });
   app.state.pipeline.rtsp._enqueue({ method: 'DESCRIBE' });
-  assert.equal(sent[0].headers.Range, 'clock=20261127T092000.250Z-');
+  assert.equal(sent[0].headers.Range, 'clock=20261127T092000Z-');
   assert.equal(sent[1].method, 'DESCRIBE');
 });
 
@@ -1869,4 +1869,35 @@ test('connection figures are fetched only with diagnostics on; settings end with
   assert.ok(positions.every((p) => p > 0));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'help, then diagnostics, then version');
   assert.ok(html.includes('https://github.com/reschcloud/microvms-acap'));
+});
+
+test('the camera\'s PLAY answer fixes the start time when the stream sends no original time', async () => {
+  const app = await browser();
+  const rec = { start: Date.UTC(2026, 10, 28, 14, 37, 5), stop: Date.UTC(2026, 10, 28, 14, 37, 55) };
+  assert.equal(app.cameraPlayStart(['20261128T143705Z', ''], rec), rec.start);
+  assert.equal(app.cameraPlayStart(['20261128T143707.500Z', ''], rec), rec.start + 2500);
+  assert.equal(app.cameraPlayStart(['3.5', ''], rec), rec.start + 3500, 'npt counts from the recording start');
+  assert.equal(app.cameraPlayStart(undefined, rec), null);
+
+  app.route(() => recordings(1, recording('clip', fixtureTime, fixtureTime + 60000)));
+  await app.playAt(fixtureTime + 30000);
+  const tile = app.state.tiles[0];
+  assert.equal(typeof tile.pipeline.rtsp.onPlay, 'function');
+  tile.pipeline.rtsp.onPlay(['20261024T100000Z', '']);      // camera: starts at the clip start
+  tile.baseCt = 0;
+  tile.video.currentTime = 4;
+  assert.equal(app.currentWall(tile), fixtureTime + 4000, 'the clock follows the camera, not the request');
+});
+
+test('changing the layout keeps the streams of tiles that keep their channel', async () => {
+  const app = await browser();
+  app.state.channels = [{ camera: 1 }, { camera: 2 }];
+  app.state.channelCount = 2;
+  app.setLayout('2');
+  app.goLiveAll();
+  const first = app.state.tiles[0].pipeline;
+  app.setLayout('4');
+  assert.equal(app.state.tiles[0].pipeline, first, 'no reconnect for a tile that stays');
+  app.setLayout('1');
+  assert.equal(app.state.tiles[0].pipeline, first);
 });

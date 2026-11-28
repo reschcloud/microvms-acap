@@ -66,3 +66,10 @@ The future part of the timeline was only slightly darker and easy to miss.
   no jump back to the clip start in the archive); the other tiles stop and
   rejoin the shared time when the zoom ends. Layout and channel assignment are
   unchanged by a zoom; choosing a layout ends it.
+- (after 0.5.9) Archive timing: the PLAY request asks for `clock=` in whole
+  seconds (a fraction may be ignored, the camera then plays from the clip
+  start). The Range of the camera's PLAY answer is kept as `cameraStart` and
+  used for the clock when the stream sends no usable original (NTP) time.
+  With diagnostics on, the overlay shows requested start, camera answer and
+  stream time side by side. A layout change keeps the streams of tiles that
+  keep their channel; only new tiles join the shared time.
