@@ -3081,12 +3081,72 @@
     renderDeviceInfo();
   }
 
+  // ---- Computer clock vs. camera clock -----------------------------------------
+  // "Now" (live time, the live/archive boundary, the future on the timeline) comes
+  // from this computer. Warn when its clock is off the camera's by more than 1 s.
+
+  const CLOCK_TOLERANCE = 1000;
+  const CLOCK_CHECK_EVERY = 30 * MIN;
+  let clockWarned = false;
+
+  /** Camera time (ms, whole seconds) from the VAPIX time API, else from an HTTP Date header. */
+  async function cameraNow() {
+    try {
+      const res = await fetch('/axis-cgi/time.cgi', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiVersion: '1.0', method: 'getDateTimeInfo' }),
+      });
+      if (res.ok) {
+        const j = await res.json();
+        const ms = Date.parse(j?.data?.dateTime || '');
+        if (Number.isFinite(ms)) return ms;
+      }
+    } catch (e) { /* fall back to the Date header */ }
+    try {
+      const res = await fetch(`ping.txt?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+      const ms = Date.parse(res.headers?.get?.('Date') || '');
+      if (Number.isFinite(ms)) return ms;
+    } catch (e) { /* no camera time */ }
+    return null;
+  }
+
+  /**
+   * Offset of the computer clock against the camera (positive: the computer is ahead).
+   * The camera reports whole seconds, so the true camera time lies in [t, t + 1 s);
+   * together with half the round trip that is the measurement uncertainty.
+   */
+  function clockOffset(camera, sentAt, receivedAt) {
+    const offset = (sentAt + receivedAt) / 2 - (camera + 500);
+    const uncertainty = 500 + (receivedAt - sentAt) / 2;
+    return { offset, uncertainty, off: Math.abs(offset) - uncertainty > CLOCK_TOLERANCE };
+  }
+
+  async function checkClock() {
+    const sentAt = Date.now();
+    const camera = await cameraNow();
+    const receivedAt = Date.now();
+    if (camera == null) return;
+    const result = clockOffset(camera, sentAt, receivedAt);
+    const seconds = Math.round(Math.abs(result.offset) / 1000);
+    state.device.clock = result.off
+      ? t(result.offset > 0 ? 'clock.ahead' : 'clock.behind', { s: seconds })
+      : t('clock.ok');
+    state.device.clockOff = result.off;
+    renderDeviceInfo();
+    if (result.off && !clockWarned) {
+      clockWarned = true;
+      toast(t(result.offset > 0 ? 'clock.warnAhead' : 'clock.warnBehind', { s: seconds }), true);
+    }
+    if (!result.off) clockWarned = false;
+  }
+
   function renderDeviceInfo() {
     const d = state.device;
     const box = $('deviceInfo');
     box.replaceChildren();
     for (const [key, value] of [
-      ['device.model', d.model], ['device.serial', d.serial], ['device.firmware', d.firmware],
+      ['device.model', d.model], ['device.serial', d.serial], ['device.firmware', d.firmware], ['device.clock', d.clock],
       ['device.hostname', d.hostname], ['device.ipv4', d.ipv4?.join('\n')], ['device.ipv6', d.ipv6?.join('\n')],
     ]) {
       if (!value) continue;
@@ -3094,6 +3154,7 @@
       term.textContent = t(key);
       const detail = document.createElement('dd');
       detail.textContent = value;
+      if (key === 'device.clock' && d.clockOff) detail.classList.add('warn');
       box.appendChild(term);
       box.appendChild(detail);
     }
@@ -3645,7 +3706,8 @@
     updateModeUi();
     updateBandwidth();
     updatePing();
-    loadDeviceInfo();
+    loadDeviceInfo().then(checkClock);
+    setInterval(checkClock, CLOCK_CHECK_EVERY);
     loadStorage();
     await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions()]);
     if (session && Array.isArray(session.channels)) {

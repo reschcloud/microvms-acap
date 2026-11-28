@@ -128,7 +128,7 @@ microvms-acap/
 ## Hinweise / Grenzen
 
 - **Ungetestet auf echter Hardware.** Die UI wurde gegen gemockte VAPIX-Antworten getestet; Streaming und Export konnten ohne Kamera nicht geprüft werden. Am ehesten anzupassen: Wiedergabe-Offset (`npt`) und Zeitzuordnung (`onSync`) bei manchen Firmwares.
-- Zeiten werden in der Zeitzone des Browsers angezeigt; die Kamera arbeitet intern mit UTC.
+- Zeiten werden in der Zeitzone des Browsers angezeigt; die Kamera arbeitet intern mit UTC. „Jetzt“ (Live-Zeit, Grenze Live/Archiv, Zukunft in der Timeline) kommt von der Uhr des Computers. Die App vergleicht sie beim Start und alle 30 Minuten mit der Kamera (`time.cgi`, sonst HTTP-`Date`) und warnt, wenn die Abweichung sicher mehr als 1 s beträgt; das Ergebnis steht unter „Gerät“.
 - Beim zusammengefügten Export entsteht die Datei im Browser. Sehr lange Zeiträume (viele GB) brauchen entsprechend Platz; Chrome/Edge lagern große Dateien auf die Festplatte aus. Der Zusammenfüger wurde mit echten H.264-MKV-Dateien getestet (lückenlose Zeitstempel, Dekodieren und Spulen per ffmpeg geprüft), aber noch nicht mit echten Axis-Exporten.
 - Exportformat ist Matroska (`.mkv`, z. B. VLC). MP4-Export wird nicht von allen Geräten unterstützt.
 - Audio: Die App fragt zuerst AAC an (`audio=1&audiocodec=aac`, Wiedergabe über MSE). Lehnt die Kamera das ab, wie Axis-Intercoms, nimmt sie den in der Kamera eingestellten Codec. G.711 dekodiert die App selbst und spielt es über Web Audio ab; Opus, G.726 und LPCM werden nicht abgespielt. Viele Kameras brauchen ein Mikrofonmodul oder eine aktivierte Audioquelle. Aufnahmen enthalten nur dann Ton, wenn die Kamera sie mit Tonspur aufzeichnet. Wird Audio von der Kamera nicht akzeptiert, fällt die App automatisch auf stummes Video zurück.

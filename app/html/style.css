@@ -670,6 +670,7 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .device-info { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0; }
 .device-info dt { color: var(--muted); }
 .device-info dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.device-info dd.warn { color: var(--live); font-weight: 600; }
 
 .storage-card { display: flex; flex-direction: column; gap: 10px; }
 .storage-row { display: flex; align-items: center; gap: 8px; min-width: 0; }

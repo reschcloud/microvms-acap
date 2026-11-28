@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1912,4 +1912,23 @@ test('the camera\'s PLAY answer wins over a stream clock that runs early', async
   tile.baseCt = 0.5;
   tile.video.currentTime = 2.5;
   assert.equal(app.currentWall(tile), fixtureTime + 32000);
+});
+
+test('the computer clock is compared with the camera and a real deviation warns', async () => {
+  const app = await browser();
+  const base = Date.UTC(2026, 10, 28, 12, 0, 0);
+  // Camera says 12:00:00 (true time somewhere in 12:00:00.000-.999), round trip 100 ms.
+  assert.equal(app.clockOffset(base, base + 200, base + 300).off, false, '0.25 s: within the whole-second resolution');
+  assert.equal(app.clockOffset(base, base + 1400, base + 1500).off, false, 'not provably more than 1 s');
+  const ahead = app.clockOffset(base, base + 5000, base + 5100);
+  assert.equal(ahead.off, true);
+  assert.ok(ahead.offset > 4000);
+  assert.equal(app.clockOffset(base, base - 3000, base - 2900).off, true, 'behind as well');
+
+  app.route((url) => (url.pathname.endsWith('/time.cgi')
+    ? JSON.stringify({ data: { dateTime: new Date(Date.now() - 20000).toISOString().replace(/\.\d+Z$/, 'Z') } })
+    : undefined));
+  await app.checkClock();
+  assert.match(app.element('toast').textContent, /clock\.warnAhead.*"s":2[01]/);
+  assert.match(app.state.device.clock, /clock\.ahead/);
 });
