@@ -281,15 +281,15 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
 
 .tile-icon {
   width: 30px;
-  height: 24px;
+  height: 22px;                 /* 3px free on every side inside the 28px tab */
   min-height: 0;
   padding: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
 }
 .tile-icon:hover { background: var(--surface-3); }
-.tile-icon .icon { width: 18px; height: 18px; }
+.tile-icon .icon { width: 16px; height: 16px; }
 button.tile-icon.audio-on,
 .video-grid:not(.layout-1) .video-wrap.active button.tile-icon.audio-on { background: var(--export); color: var(--on-export); }
 .tile-options[open] summary { background: var(--accent); color: var(--on-accent); }
@@ -412,9 +412,9 @@ button.tile-icon.audio-on,
   height: var(--tab);
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 4px;
-  border-radius: 0 0 10px 10px;
+  gap: 3px;
+  padding: 0 3px;
+  border-radius: 0 0 9px 9px;
   background: var(--surface-2);
   color: var(--text);
 }
