@@ -609,6 +609,10 @@
     if (cam === tile.channel) { renderTileMenu(tile); return; }
     const wall = tile.pendingSeek ?? currentWall(tile);
     const wasLive = tile.mode === 'live' && tile.pendingSeek == null;
+    // All tiles share one mode and time: a tile with a new channel (also a slot that
+    // was empty) joins the others instead of resuming its own, possibly stale, time.
+    const others = visibleTiles().filter((other) => other !== tile);
+    const shared = others.length ? sharedTimeOf(others) : null;
     const prev = tile.channel;
     tile.channel = cam;
     tile.channelTouched = true;
@@ -624,6 +628,9 @@
       tile.rec = null;
       tile.pausedAt = wall;
       setStreamStatus(tile, 'idle', t('tile.empty'));
+    } else if (shared) {
+      clearTileVideo(tile);
+      restoreTile(tile, shared);
     } else if (wasLive) {
       goLive(true, tile);
     } else {
@@ -1356,6 +1363,12 @@
       if (tile.mode === 'live' && tile.pendingSeek == null) continue;
       playAt((tile.pendingSeek ?? currentWall(tile)) + seconds, { reuseManual: true, tile });
     }
+  }
+
+  /** Mode and time that a group of tiles shares. */
+  function sharedTimeOf(tiles) {
+    const all = (fn) => tiles.length > 0 && tiles.every((t) => t.pendingSeek == null && fn(t));
+    return { live: all((t) => t.mode === 'live'), paused: all((t) => t.mode === 'paused'), time: sharedClockTime(tiles) };
   }
 
   /** Shared time state of the visible tiles, kept across layout changes and zoom. */
@@ -2386,7 +2399,11 @@
       const others = visibleTiles().filter((other) => other !== tile);
       if (others.length) seekTogether(others, at);
     } else if (hit?.unknown) {
-      playAt(time, { preferUnassigned: true, tile: tileForChannel(hit.channel) });
+      const tile = tileForChannel(hit.channel);
+      playAt(time, { preferUnassigned: true, tile });
+      // The others go to the same time: no tile stays live beside the archive.
+      const others = visibleTiles().filter((other) => other !== tile);
+      if (others.length) seekTogether(others, time);
     } else {
       playAtAll(time);
     }

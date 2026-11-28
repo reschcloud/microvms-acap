@@ -186,5 +186,7 @@ bestätigte Sicherheitslücken.
 
 Eine zentrale Uhr links in der Bedienleiste zeigt die gemeinsame Zeit. Eine
 Kachel zeigt ihre eigene Zeit nur, wenn sie mehr als 1,5 s davon abweicht (z. B.
-eine Kachel live, die andere im Archiv). Am Handy und im Vollbild bleibt die
+kurz beim Springen oder bei einer fest gewählten Aufnahme ohne Kanal). Live neben
+Archiv ist seit 0.5.8 ausgeschlossen: Eine Kachel mit neuem Kanal übernimmt den
+Modus der anderen, die graue Spur nimmt alle Kacheln mit. Am Handy und im Vollbild bleibt die
 Zeit in der Kachel, weil dort keine zentrale Uhr sichtbar ist.

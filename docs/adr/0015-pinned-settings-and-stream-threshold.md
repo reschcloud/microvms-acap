@@ -40,6 +40,12 @@ The future part of the timeline was only slightly darker and easy to miss.
 - (0.5.7) One shared clock in the left of the transport bar; a tile shows its
   own time only when it differs from it by more than 1.5 s. Phones and
   fullscreen keep the per-tile time.
+- (0.5.8) All visible tiles share one mode (live, archive or paused). A tile
+  that gets a channel, including a slot that was empty, joins the mode and time
+  of the others instead of its own stored time; a click on the gray lane of
+  unassigned recordings moves the other tiles to the same time. A tile's own
+  clock therefore only shows for short deviations (seeking, a manually picked
+  recording).
 - (0.5.7) On phones only the active tile streams (`visibleTiles()` is the
   active tile there); the pager stops the old stream and starts the new tile at
   the shared time. Leaving the phone layout starts the other tiles again.

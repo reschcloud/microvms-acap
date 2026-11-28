@@ -1772,3 +1772,20 @@ test('fullscreen has a visible exit for phones without Esc', async () => {
   const i18n = readFileSync(require.resolve('../app/html/i18n.js'), 'utf8');
   assert.equal(/pinch/i.test(i18n), false, 'no promise of pinch zoom');
 });
+
+test('a tile that gets a channel joins the mode of the others (no live beside archive)', async () => {
+  const app = await browser();
+  app.state.channels = [{ camera: 1 }, { camera: 2 }, { camera: 3 }];
+  app.state.layout = '4';
+  app.applyLayout();
+  app.goLiveAll();
+  const empty = app.state.tiles[3];
+  assert.equal(empty.channel, null);
+  empty.mode = 'paused';
+  empty.pausedAt = Date.now() - 6 * 3600000;     // an old hold time from before
+  const select = app.element('tileChannel4');
+  select.value = '1';
+  select.events.change();
+  assert.equal(empty.mode, 'live', 'the others are live, so is the new tile');
+  assert.ok(!empty.pipeline.parameters.some((p) => p.startsWith('recordingid=')));
+});
