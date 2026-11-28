@@ -548,6 +548,10 @@
       toggleTileZoom(tile);
     });
     tile.video.addEventListener('playing', () => onTilePlaying(tile));
+    // The tile takes the stream's aspect ratio (16:9 until the first frame says otherwise).
+    for (const type of ['loadedmetadata', 'resize']) {
+      tile.video.addEventListener(type, () => applyStreamAspect(tile));
+    }
     for (const type of ['loadeddata', 'timeupdate']) {
       tile.video.addEventListener(type, () => {
         if (tile.pipeline && tile.streamStatus !== 'playing' && !tile.video.paused) onTilePlaying(tile);
@@ -1180,6 +1184,12 @@
     if (tile.syncWall != null && syncInRecording(tile)) return tile.syncWall + ct * 1000;
     if (tile.baseCt == null) return tile.startWall;
     return tile.startWall + (ct - tile.baseCt) * 1000;
+  }
+
+  function applyStreamAspect(tile) {
+    const { videoWidth: w, videoHeight: h } = tile.video;
+    if (!w || !h) return;
+    tile.el.style.setProperty?.('--ar', (w / h).toFixed(4));
   }
 
   function onTilePlaying(tile) {

@@ -369,7 +369,17 @@ button.tile-icon.audio-on,
 
 /* Channel name: a small tab on the lower left tile edge, outside the picture. */
 .video-wrap { display: flex; flex-direction: column; background: transparent; --tab: 28px; }
-.video-wrap video { flex: 1; min-height: 0; height: auto; }
+/* The picture takes the stream's own aspect ratio (--ar, set from the video; 16:9
+   until known) and is fitted into the grid cell; label and tools follow its edges. */
+.video-wrap {
+  container-type: size;
+  justify-content: center;
+  --ar: 1.7778;
+  --vw: min(100cqw, calc((100cqh - var(--tab)) * var(--ar)));
+  --side: calc((100cqw - var(--vw)) / 2);
+  --below: calc((100cqh - var(--tab) - var(--vw) / var(--ar)) / 2);
+}
+.video-wrap video { flex: none; align-self: center; width: var(--vw); height: auto; aspect-ratio: var(--ar); min-height: 0; }
 .video-wrap > .tile-label {
   position: static;
   order: 1;
@@ -397,8 +407,8 @@ button.tile-icon.audio-on,
 .video-wrap > .tile-tools {
   position: absolute;
   z-index: 4;
-  right: 12px;
-  bottom: 0;
+  right: calc(var(--side) + 12px);
+  bottom: var(--below);
   height: var(--tab);
   display: flex;
   align-items: center;
@@ -408,7 +418,7 @@ button.tile-icon.audio-on,
   background: var(--surface-2);
   color: var(--text);
 }
-.video-wrap > .tile-label { max-width: calc(100% - 24px - 112px); }
+.video-wrap > .tile-label { margin-left: calc(var(--side) + 12px); max-width: calc(var(--vw) - 24px - 112px); }
 .video-grid:not(.layout-1) .video-wrap.active > .tile-tools { background: var(--accent); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active .tile-icon:hover,
 .video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
@@ -786,10 +796,11 @@ body.theater .ptz-layer { display: none !important; }
   .viewer, .video-grid { flex: none; }
   .video-grid.layout-2, .video-grid.layout-4, .video-grid.layout-6 { grid-template-columns: 1fr !important; grid-template-rows: none !important; }
   .video-grid .video-wrap { display: none !important; }
-  .video-grid .video-wrap.active { display: flex !important; aspect-ratio: 16 / 9; height: auto; }
+  .video-grid .video-wrap.active { display: flex !important; height: auto; container-type: normal; }
+  .video-wrap video { width: 100%; }
   .video-grid:not(.layout-1) .video-wrap.active video { outline: 0; }   /* only one tile: no selection frame */
   .video-wrap > .tile-label { margin-left: 8px; max-width: calc(100% - 16px - 112px); }
-  .video-wrap > .tile-tools { right: 8px; }
+  .video-wrap > .tile-tools { right: 8px; bottom: 0; }
   .tile-pager { display: flex; align-items: center; justify-content: center; gap: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .tile-pager.hidden { display: none !important; }
 

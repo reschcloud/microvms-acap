@@ -1651,3 +1651,18 @@ test('the settings sheet can be pinned so the page makes room for it', async () 
   const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
   assert.match(css, /body\.inspector-pinned\.inspector-open \{ padding-right/);
 });
+
+test('a tile takes the aspect ratio of its stream', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  const props = {};
+  tile.el.style.setProperty = (k, v) => { props[k] = v; };
+  Object.assign(tile.video, { videoWidth: 0, videoHeight: 0 });
+  tile.video.events.loadedmetadata();
+  assert.equal(props['--ar'], undefined, '16:9 from the stylesheet until the size is known');
+  Object.assign(tile.video, { videoWidth: 1280, videoHeight: 960 });
+  tile.video.events.resize();
+  assert.equal(props['--ar'], '1.3333');
+  const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
+  assert.match(css, /--ar: 1\.7778/);
+});
