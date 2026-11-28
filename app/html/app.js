@@ -888,6 +888,56 @@
     return earlier.length ? { choices: earlier } : { rec: next };
   }
 
+  // ---- Previous / next clip ---------------------------------------------------
+  // Clips are the recordings of the visible channels (events and continuous parts)
+  // as the camera lists them, not only the part the timeline shows.
+
+  const CLIP_RESTART = 3000;    // more than 3 s into a clip: "previous" goes to its start
+
+  async function clipRecordings(params, signal) {
+    const doc = await fetchXml(`/axis-cgi/record/list.cgi?${new URLSearchParams(params)}`, { signal });
+    const rows = parseRecordings(doc);
+    const channels = [...new Set(visibleTiles().map((tile) => tile.channel))];
+    return channels.flatMap((channel) => selectChannel(rows, channel).recs);
+  }
+
+  /** Start of the next clip after `time`, or of the clip `time` is in / the one before it. */
+  async function clipTarget(direction, time, signal) {
+    if (direction > 0) {
+      const recs = await clipRecordings({ starttime: isoUtc(time), sortorder: 'ascending', maxnumberofresults: '200' }, signal);
+      const starts = recs.map((r) => r.start).filter((start) => start > time + 1000 && start <= Date.now());
+      return starts.length ? Math.min(...starts) : null;
+    }
+    const recs = await clipRecordings({
+      starttime: isoUtc(time - 7 * DAY), stoptime: isoUtc(time), sortorder: 'descending', maxnumberofresults: '200',
+    }, signal);
+    const starts = recs.map((r) => r.start).filter((start) => start < time - CLIP_RESTART);
+    return starts.length ? Math.max(...starts) : null;
+  }
+
+  let clipAbort = null;
+  async function stepClip(direction) {
+    const tiles = visibleTiles();
+    if (!tiles.length) return;
+    const time = sharedClockTime(tiles);
+    clipAbort?.abort();
+    const abort = new AbortController();
+    clipAbort = abort;
+    try {
+      const target = await clipTarget(direction, time, abort.signal);
+      if (abort.signal.aborted) return;
+      if (target == null) { toast(t(direction > 0 ? 'clip.noNext' : 'clip.noPrev')); return; }
+      // Keep the zoom, but bring the clip into view.
+      if (target < state.viewStart || target >= state.viewEnd) {
+        const span = state.viewEnd - state.viewStart;
+        setView(target - span / 2, target + span / 2);
+      }
+      playAtAll(target);
+    } catch (e) {
+      if (!abort.signal.aborted) toast(t('toast.recListFailed', { msg: e.message }), true);
+    }
+  }
+
   // ------------------------------------------------------------ Pipeline
 
   function newPlaybackIntent(tile = activeTile()) {
@@ -1855,6 +1905,7 @@
     const allPaused = tiles.length > 0 && tiles.every((t) => t.mode === 'paused' && t.pendingSeek == null);
     $('pauseIcon').setAttribute('href', allPaused ? '#ic-play' : '#ic-pause');
     $('btnFwd').disabled = allLive;
+    $('btnNextClip').disabled = allLive;
     // Live | Archive switch: a second click on Live retries a stalled live stream.
     for (const [id, on] of [['btnLive', allLive], ['btnArchive', !allLive]]) {
       $(id).classList.toggle('active', on);
@@ -3272,6 +3323,8 @@
   $('btnBack').addEventListener('click', () => skipBackAll(SKIP));
   $('btnBack5').addEventListener('click', () => skipBackAll(SKIP_SHORT));
   $('btnFwd').addEventListener('click', () => skipForwardAll(SKIP));
+  $('btnPrevClip').addEventListener('click', () => stepClip(-1));
+  $('btnNextClip').addEventListener('click', () => stepClip(1));
   $('btnRetryPlayback').addEventListener('click', retryPlaybackAll);
   function takeSnapshot(tile = activeTile()) {
     if (tile.channel == null) return;
@@ -3474,7 +3527,7 @@
 
   const SHORTCUT_TIPS = {
     btnPause: 'K / Space', btnBack: 'Shift+J', btnBack5: 'J / ←',
-    btnFwd: 'Shift+L', btnHelp: '?',
+    btnFwd: 'Shift+L', btnPrevClip: 'P', btnNextClip: 'N', btnHelp: '?',
   };
 
   function resolveShortcut(ev, context = {}) {
@@ -3488,6 +3541,8 @@
     if (key === 'j' || key === 'J') return ev.shiftKey ? 'back30' : 'back5';
     if (key === 'k' || key === 'K') return 'pause';
     if (key === 'l' || key === 'L') return ev.shiftKey ? 'forward30' : 'forward5';
+    if (key === 'p' || key === 'P') return 'prevClip';
+    if (key === 'n' || key === 'N') return 'nextClip';
     if (key === 'f' || key === 'F') return 'theater';
     if (key === 's' || key === 'S') return 'snapshot';
     if (key === 'e' || key === 'E') return context.exporting ? null : 'export';
@@ -3533,6 +3588,8 @@
       case 'back30': skipBackAll(SKIP); break;
       case 'forward5': skipForwardAll(SKIP_SHORT); break;
       case 'forward30': skipForwardAll(SKIP); break;
+      case 'prevClip': stepClip(-1); break;
+      case 'nextClip': stepClip(1); break;
       case 'snapshot': takeSnapshot(); break;
       case 'export': exportButton(); break;
       case 'theater': setTheater(!state.theater); break;

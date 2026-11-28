@@ -34,6 +34,8 @@
     <symbol id="ic-lock-open" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 7.5-1.9" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
     <symbol id="ic-scissors" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.2 8.6L20 18M8.2 15.4L20 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-pin" viewBox="0 0 24 24"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="ic-clip-prev" viewBox="0 0 24 24"><path d="M6 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18 6.2v11.6a.8.8 0 0 1-1.2.7L8.6 12.7a.8.8 0 0 1 0-1.4l8.2-5.8a.8.8 0 0 1 1.2.7z"/></symbol>
+    <symbol id="ic-clip-next" viewBox="0 0 24 24"><path d="M18 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M6 6.2v11.6a.8.8 0 0 0 1.2.7l8.2-5.8a.8.8 0 0 0 0-1.4L7.2 5.5A.8.8 0 0 0 6 6.2z"/></symbol>
     <symbol id="ic-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2 1-1.2 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1" fill="currentColor"/></symbol>
     <symbol id="ic-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></symbol>
@@ -348,6 +350,9 @@
         <div class="controls-side"><span id="sharedClock" class="shared-clock" aria-live="off"></span></div>
         <div class="transport">
           <div class="transport-half start">
+          <button id="btnPrevClip" class="round clip-step" type="button" data-i18n-title="ctl.prevClip.title">
+            <svg class="icon"><use href="#ic-clip-prev"/></svg>
+          </button>
           <button id="btnBack" class="round" type="button" data-i18n-title="ctl.back.title">
             <svg class="icon"><use href="#ic-back-30"/></svg><span class="step">30</span>
           </button>
@@ -361,6 +366,9 @@
           <div class="transport-half">
           <button id="btnFwd" class="round" type="button" data-i18n-title="ctl.fwd.title">
             <svg class="icon"><use href="#ic-fwd-30"/></svg><span class="step">30</span>
+          </button>
+          <button id="btnNextClip" class="round clip-step" type="button" data-i18n-title="ctl.nextClip.title">
+            <svg class="icon"><use href="#ic-clip-next"/></svg>
           </button>
           </div>
         </div>
@@ -544,6 +552,7 @@
         <p><kbd>K</kbd> <kbd>Space</kbd> <span data-i18n="help.pause">Pause / Weiter</span></p>
         <p><kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step5">5 s zurück / vor</span></p>
         <p><kbd>Shift</kbd> <kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step30">30 s zurück / vor</span></p>
+        <p><kbd>P</kbd> <kbd>N</kbd> <span data-i18n="help.clip">vorheriger / nächster Clip</span></p>
         <p><kbd>←</kbd> <kbd>→</kbd> <span data-i18n="help.arrows">wie J / L</span></p>
       </section>
       <section>

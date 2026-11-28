@@ -888,6 +888,7 @@ body.theater .ptz-layer { display: none !important; }
   .round { width: 44px; height: 44px; }
   .round.main { width: 52px; height: 52px; }
   #btnBack { display: none; }   /* 5 s back stays; 30 s is on the timeline */
+  .clip-step { display: none; }  /* no room in the phone bar; P / N stay on keyboards */
   .mode-seg button { min-width: 0; padding: 0 12px; }
   /* Recovery action floats above the bar instead of squeezing the transport. */
   #btnRetryPlayback {

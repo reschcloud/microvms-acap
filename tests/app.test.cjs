@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, stepClip, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1931,4 +1931,36 @@ test('the computer clock is compared with the camera and a real deviation warns'
   await app.checkClock();
   assert.match(app.element('toast').textContent, /clock\.warnAhead.*"s":2[01]/);
   assert.match(app.state.device.clock, /clock\.ahead/);
+});
+
+test('previous / next clip jump to clip starts on the shared clock', async () => {
+  const app = await browser();
+  const t0 = fixtureTime;
+  const clips = [recording('a', t0, t0 + 60000), recording('b', t0 + 120000, t0 + 150000), recording('c', t0 + 300000, t0 + 330000)];
+  const queries = [];
+  app.route((url) => {
+    if (!url.pathname.endsWith('/record/list.cgi')) return undefined;
+    queries.push(url.searchParams.get('sortorder'));
+    return recordings(clips.length, ...clips);
+  });
+  await app.playAt(t0 + 130000);                    // inside clip b, 10 s in
+  const tile = app.state.tiles[0];
+  assert.equal(tile.rec.id, 'b');
+
+  await app.stepClip(1);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(tile.rec.id, 'c', 'next clip');
+  assert.equal(tile.startWall, t0 + 300000);
+  assert.ok(queries.includes('ascending'));
+
+  tile.cameraStart = null; tile.syncWall = null; tile.baseCt = 0; tile.video.currentTime = 10;   // 10 s into c
+  await app.stepClip(-1);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(tile.startWall, t0 + 300000, 'more than 3 s in: back to the start of the current clip');
+  assert.ok(queries.includes('descending'));
+
+  tile.video.currentTime = 0;                        // right at the start of c
+  await app.stepClip(-1);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(tile.rec.id, 'b', 'at the start: the clip before');
 });
