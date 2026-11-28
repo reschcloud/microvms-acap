@@ -10,9 +10,27 @@ STATS_DIR=/tmp/microvms
 STATS="$STATS_DIR/stats.json"
 INTERVAL=3
 
-logger -t "microvms[$$]" -p INFO "Micro VMS gestartet, UI unter /local/microvms/index.html"
-mkdir -p "$STATS_DIR" 2>/dev/null
-chmod 755 "$STATS_DIR" 2>/dev/null
+log() { logger -t "microvms[$$]" -p "$1" "$2" 2>/dev/null; }
+log INFO "Micro VMS gestartet, UI unter /local/microvms/index.html"
+
+# "test -O" (gehört mir) kennt nicht jede Shell; ohne Unterstützung gilt der Test als bestanden.
+owned() {
+    [ -O "$1" ] 2>/dev/null
+    rc=$?
+    [ "$rc" -le 1 ] || return 0
+    return "$rc"
+}
+
+# Nur ein eigenes, echtes Verzeichnis benutzen: kein Symlink, kein fremder Besitzer.
+prepare_stats_dir() {
+    [ -L "$STATS_DIR" ] && return 1
+    [ -e "$STATS_DIR" ] || mkdir -m 755 "$STATS_DIR" 2>/dev/null || return 1
+    [ -d "$STATS_DIR" ] && [ ! -L "$STATS_DIR" ] && owned "$STATS_DIR"
+}
+if ! prepare_stats_dir; then
+    log WARNING "$STATS_DIR ist kein eigenes Verzeichnis, Diagnosewerte abgeschaltet"
+    STATS=
+fi
 
 cores=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
 [ -n "$cores" ] && [ "$cores" -gt 0 ] || cores=1
@@ -71,9 +89,16 @@ while true; do
     read -r up _ < /proc/uptime
     cs=${up%.*}${up#*.}
 
-    printf '{"t":%s,"cpu":%s,"cores":%s,"load1":%s,"memTotal":%s,"memAvailable":%s,"temp":%s,"rx":%s,"tx":%s}\n' \
-        "$cs" "$cpu" "$cores" "$load1" "$mem_total" "$mem_avail" "$temp" "$rx" "$tx" > "$STATS.tmp" \
-        && chmod 644 "$STATS.tmp" 2>/dev/null; mv -f "$STATS.tmp" "$STATS" 2>/dev/null
+    # Nur nach erfolgreichem Schreiben atomar veröffentlichen. noclobber (set -C)
+    # schreibt nie durch eine fremd angelegte Datei oder einen Symlink hindurch.
+    if [ -n "$STATS" ]; then
+        rm -f "$STATS.tmp" 2>/dev/null
+        if (set -C; printf '{"t":%s,"cpu":%s,"cores":%s,"load1":%s,"memTotal":%s,"memAvailable":%s,"temp":%s,"rx":%s,"tx":%s}\n' \
+            "$cs" "$cpu" "$cores" "$load1" "$mem_total" "$mem_avail" "$temp" "$rx" "$tx" > "$STATS.tmp") 2>/dev/null; then
+            chmod 644 "$STATS.tmp" 2>/dev/null
+            mv -f "$STATS.tmp" "$STATS" 2>/dev/null || rm -f "$STATS.tmp" 2>/dev/null
+        fi
+    fi
 
     sleep "$INTERVAL"
 done

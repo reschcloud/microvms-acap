@@ -114,7 +114,15 @@
   }
 
   const activeTile = () => state.tiles[state.active] || state.tiles[0];
-  const visibleTiles = () => state.tiles.filter((tile) => tile.visible && tile.channel != null);
+  /** Phones show one tile at a time with a pager, so the grid choice does not apply there. */
+  const phoneQuery = window.matchMedia?.('(max-width: 760px)');
+  const onPhone = () => Boolean(phoneQuery?.matches);
+  /**
+   * Tiles that stream and follow the transport. A phone shows only the active tile,
+   * so only that one streams there (data, battery, camera connections).
+   */
+  const visibleTiles = () => state.tiles.filter((tile) => tile.visible && tile.channel != null
+    && (!onPhone() || tile.id === state.active));
   const tileId = (tile, name) => (tile.id === 0 ? name : name + (tile.id + 1));
 
   for (let i = 0; i < 6; i++) state.tiles.push(createTile(i, i === 0 ? 1 : null));
@@ -259,8 +267,6 @@
     return n <= 1 ? 1 : n === 2 ? 2 : n <= 4 ? 4 : 6;
   }
 
-  /** Phones show one tile at a time with a pager, so the grid choice does not apply there. */
-  const phoneQuery = window.matchMedia?.('(max-width: 760px)');
   const resolvedLayout = () =>
     (state.layout === 'auto' || phoneQuery?.matches ? autoLayoutSize() : Number(state.layout) || 1);
 
@@ -1371,6 +1377,16 @@
     }
   }
 
+  /** One tile joins the shared time (phone pager, back from the phone layout). */
+  function restoreTile(tile, shared) {
+    if (shared.live) goLive(true, tile);
+    else if (shared.paused && Number.isFinite(shared.time)) {
+      newPlaybackIntent(tile);
+      holdAt(tile, shared.time, '', { checkFootage: false });
+      verifyPausedFootage(tile, shared.time);
+    } else if (Number.isFinite(shared.time)) playAt(shared.time, { tile });
+  }
+
   function restoreSharedTime(shared) {
     if (shared.live) goLiveAll();
     else if (shared.paused && Number.isFinite(shared.time)) holdAllAt(shared.time);
@@ -1681,9 +1697,17 @@
 
   function setActiveTile(tile) {
     if (!tile || !tile.visible) return;
-    const prev = activeTile().channel;
+    const prevTile = activeTile();
+    const prev = prevTile.channel;
     const changed = state.active !== tile.id || prev !== tile.channel;
+    // Phone pager: the old tile stops, the new one starts at the shared time.
+    const swap = onPhone() && prevTile !== tile;
+    const shared = swap && prevTile.channel != null ? sharedTime(prevTile) : null;
     state.active = tile.id;
+    if (swap) {
+      stopPipeline(prevTile);
+      if (tile.channel != null) restoreTile(tile, shared || { live: true });
+    }
     state.tiles.forEach((t) => t.el.classList.toggle('active', t === tile));
     renderPager();
     renderSourceChoices();
@@ -3070,8 +3094,15 @@
 
   // Rotating a tablet or resizing across the phone breakpoint switches between grid and pager.
   phoneQuery?.addEventListener?.('change', () => {
-    if (resolvedLayout() === state.layoutSize) return;
     const shared = sharedTime(activeTile());
+    if (resolvedLayout() === state.layoutSize) {
+      // Same grid: a phone stops the hidden tiles, a wider screen starts them again.
+      for (const tile of state.tiles) {
+        if (!tile.visible || tile.channel == null || tile === activeTile()) continue;
+        if (onPhone()) stopPipeline(tile); else restoreTile(tile, shared);
+      }
+      return;
+    }
     applyLayout();
     restoreSharedTime(shared);
     refreshRecordings();
@@ -3221,13 +3252,20 @@
   $('pagerPrev').addEventListener('click', () => stepPager(-1));
   $('pagerNext').addEventListener('click', () => stepPager(1));
   $('btnTheater').addEventListener('click', () => setTheater(!state.theater));
+  $('btnTheaterExit').addEventListener('click', () => {
+    setTheater(false);
+    $('btnTheater').focus?.();
+  });
   $('btnHelp').addEventListener('click', openHelp);
   $('btnHelpClose').addEventListener('click', closeHelp);
   document.addEventListener?.('fullscreenchange', () => {
     if (!document.fullscreenElement && state.theater) setTheater(false);
     else { const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 0); raf(() => resizeCanvas()); }
   });
-  document.addEventListener?.('pointermove', resetTheaterIdle, { passive: true });
+  // A tap on a phone sends no pointermove: any touch or key brings the controls back.
+  for (const type of ['pointermove', 'pointerdown', 'touchstart']) {
+    document.addEventListener?.(type, resetTheaterIdle, { passive: true, capture: true });
+  }
 
   // ------------------------------------------------------------ Shortcuts
 
@@ -3381,6 +3419,10 @@
   setStreamInfo(streamInfoOn);
 
   setInterval(() => {
+    // One clock for all tiles (the shared time); tiles that differ keep their own.
+    const tiles = visibleTiles();
+    const central = tiles.length ? sharedClockTime(tiles) : null;
+    $('sharedClock').textContent = central == null ? '' : fmtDayTime(central);
     for (const tile of state.tiles) {
       if (!tile.visible) continue;
       if (tile.channel == null) {
@@ -3389,7 +3431,9 @@
       }
       // A tile waiting for footage shows the shared clock, not its old hold time.
       const time = tile.waitingFor ? sharedClockTime() : currentWall(tile);
-      $(tileId(tile, 'clock')).textContent = fmtDayTime(time);
+      const clock = $(tileId(tile, 'clock'));
+      clock.textContent = fmtDayTime(time);
+      clock.classList.toggle('in-sync', central != null && Math.abs(time - central) < 1500);
       // continue past the end of a completed recording
       if (tile.mode === 'playback' && tile.streamStatus === 'playing' && tile.rec?.stop != null && time > tile.rec.stop + 2000) {
         onRecordingEnded(tile);

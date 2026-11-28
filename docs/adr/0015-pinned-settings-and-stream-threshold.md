@@ -37,3 +37,11 @@ The future part of the timeline was only slightly darker and easy to miss.
   while diagnostics are on; a missing or stale file (older than 15 s) shows a
   short note instead. Whether the camera's web server follows the symlink into
   /tmp still has to be confirmed on a device.
+- (0.5.7) One shared clock in the left of the transport bar; a tile shows its
+  own time only when it differs from it by more than 1.5 s. Phones and
+  fullscreen keep the per-tile time.
+- (0.5.7) On phones only the active tile streams (`visibleTiles()` is the
+  active tile there); the pager stops the old stream and starts the new tile at
+  the shared time. Leaving the phone layout starts the other tiles again.
+- (0.5.7) Fullscreen has a visible exit button; taps and keys wake the hidden
+  controls. White on the active tab uses `--accent-strong`.

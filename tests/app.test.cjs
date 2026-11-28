@@ -11,7 +11,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
     refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
-    setView, draw, createTile, activeTile, stopPipeline,
+    setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, resolveShortcut, setTheater, footageAt };
 })();`);
@@ -40,8 +40,8 @@ function deferred() {
   return { resolve, response };
 }
 
-async function browser({ route: startRoute, session, mediaSource, managedMediaSource } = {}) {
-  const nodes = new Map(), requests = [], messages = [], downloads = [];
+async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false } = {}) {
+  const nodes = new Map(), requests = [], messages = [], downloads = [], intervals = [];
   const local = new Map();
   const rectangles = [];
   const canvasContext = new Proxy({}, { get: (ctx, key) => ctx[key] ?? (() => {}) });
@@ -87,6 +87,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   const context = {
     document: doc, Date, URLSearchParams, AbortController, AbortSignal,
     MediaSource: mediaSource === undefined ? class {} : mediaSource, ManagedMediaSource: managedMediaSource,
+    matchMedia: (q) => ({ matches: phone && q.includes('max-width: 760px'), addEventListener() {} }),
     localStorage: { getItem: (k) => (local.has(k) ? local.get(k) : null), setItem: (k, v) => local.set(k, String(v)) },
     sessionStorage: { getItem: () => (session ? JSON.stringify(session) : null), setItem() {} },
     DOMParser: class { parseFromString(data) { return data; } }, CustomEvent: class {},
@@ -97,7 +98,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
       const json = async () => (typeof body === 'string' ? (body.trim().startsWith('{') ? JSON.parse(body) : {}) : (body ?? {}));
       return body?.ok === false ? body : { ok: true, text: async () => body, json };
     },
-    setInterval() {}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
+    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, setTimeout() {}, clearTimeout() {}, addEventListener() {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     confirm: (msg) => { messages.push(msg); return options?.confirm ?? true; },
     I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : ''), lang: 'de' },
@@ -115,7 +116,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   vm.runInNewContext(source, context);
   await tick();
   requests.length = 0;
-  return { ...context.testApp, element, requests, messages, downloads, rectangles, local, win: context,
+  return { ...context.testApp, element, requests, messages, downloads, rectangles, local, intervals, win: context,
     route(fn) { handler = (url, opts) => fn(url, opts) ?? defaults(url); },
     options(value) { options = value; },
   };
@@ -1191,7 +1192,7 @@ test('light and dark mode follow the saved choice and refresh the timeline color
   assert.ok(html.indexOf("localStorage.getItem('minivms.theme')") < html.indexOf('style.css'));
   for (const theme of ['dark', 'light']) {
     const block = css.match(new RegExp(`:root\\[data-theme="${theme}"\\][^{]*\\{([^}]*)\\}`))[1];
-    for (const token of ['--bg', '--text', '--muted', '--accent', '--tl-bg', '--tl-future', '--tl-hatch', '--tl-playhead', '--sel', '--tl-night-rgb', '--tl-night-alpha', '--tl-day-rgb', '--tl-day-alpha']) {
+    for (const token of ['--bg', '--text', '--muted', '--accent', '--tl-bg', '--tl-future', '--tl-hatch', '--accent-strong', '--tl-playhead', '--sel', '--tl-night-rgb', '--tl-night-alpha', '--tl-day-rgb', '--tl-day-alpha']) {
       assert.match(block, new RegExp(`${token}:`), `${theme} ${token}`);
     }
   }
@@ -1725,4 +1726,49 @@ test('diagnostics show the camera load from stats.json under Device', async () =
   await app.updateDeviceLoad();
   assert.equal(app.element('deviceLoadMissing').classList.contains('hidden'), false, 'no file: a short note');
   assert.equal(app.element('deviceLoadData').classList.contains('hidden'), true);
+});
+
+test('on a phone only the active tile streams; the pager hands the stream over', async () => {
+  const app = await browser({ phone: true });
+  app.state.channels = [{ camera: 1 }, { camera: 2 }];
+  app.applyLayout();
+  app.goLiveAll();
+  const [first, second] = app.state.tiles;
+  assert.equal(first.visible && second.visible, true);
+  assert.ok(first.pipeline, 'the active tile streams');
+  assert.equal(second.pipeline, null, 'the hidden tile does not');
+  app.element('pagerNext').events.click();
+  assert.equal(app.state.active, 1);
+  assert.equal(first.pipeline, null);
+  assert.ok(second.pipeline);
+  assert.ok(second.pipeline.parameters.includes('camera=2'));
+});
+
+test('one shared clock; a tile shows its own time only when it differs', async () => {
+  const app = await browser();
+  app.state.channels = [{ camera: 1 }, { camera: 2 }];
+  app.applyLayout();
+  app.goLiveAll();
+  const tick = app.intervals.find((i) => i.ms === 250);
+  tick.fn();
+  assert.notEqual(app.element('sharedClock').textContent, '');
+  assert.equal(app.element('clock').classList.contains('in-sync'), true);
+  assert.equal(app.element('clock2').classList.contains('in-sync'), true);
+  const second = app.state.tiles[1];
+  second.mode = 'paused';
+  second.pausedAt = Date.now() - 3600000;
+  tick.fn();
+  assert.equal(app.element('clock2').classList.contains('in-sync'), false, 'an hour behind: its own clock');
+});
+
+test('fullscreen has a visible exit for phones without Esc', async () => {
+  const app = await browser();
+  app.element('btnTheater').events.click();
+  assert.equal(app.state.theater, true);
+  app.element('btnTheaterExit').events.click();
+  assert.equal(app.state.theater, false);
+  const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
+  assert.match(css, /body\.theater \.theater-exit \{/);
+  const i18n = readFileSync(require.resolve('../app/html/i18n.js'), 'utf8');
+  assert.equal(/pinch/i.test(i18n), false, 'no promise of pinch zoom');
 });

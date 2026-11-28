@@ -49,6 +49,7 @@
   --line: rgba(255, 255, 255, .08);
   --accent: #4d7cf5;
   --accent-hover: #6a91f7;
+  --accent-strong: #3b67dc;     /* white text on it reaches 5:1 */
   --continuous: #4d7cf5;
   --sel: rgba(77, 124, 245, .22);
   --export-sel: rgba(255, 214, 10, .22);
@@ -75,6 +76,8 @@
   --line: rgba(0, 0, 0, .08);
   --accent: #3e6ae1;
   --accent-hover: #3259c4;
+  --accent-strong: #3e6ae1;
+  --triggered: #d66a00;         /* 3.2:1 on the light timeline */
   --continuous: #3e6ae1;
   --sel: rgba(62, 106, 225, .16);
   --export-sel: rgba(255, 204, 0, .28);
@@ -402,7 +405,7 @@ button.tile-icon.audio-on,
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.video-grid:not(.layout-1) .video-wrap.active > .tile-label { background: var(--accent); color: var(--on-accent); }
+.video-grid:not(.layout-1) .video-wrap.active > .tile-label { background: var(--accent-strong); color: var(--on-accent); }
 /* Snapshot, audio and the tile menu: a second tab on the lower right, like the label. */
 .video-wrap > .tile-tools {
   position: absolute;
@@ -436,7 +439,7 @@ button.tile-icon.audio-on,
   overflow: hidden;
   pointer-events: none;
 }
-.video-grid:not(.layout-1) .video-wrap.active > .tile-tools { background: var(--accent); color: var(--on-accent); }
+.video-grid:not(.layout-1) .video-wrap.active > .tile-tools { background: var(--accent-strong); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active .tile-icon:hover,
 .video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -481,6 +484,11 @@ button.tile-icon.audio-on,
 }
 .controls-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .controls-side.end { justify-content: flex-end; }
+/* One clock for all tiles; a tile shows its own time only when it differs. */
+.shared-clock { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile-label .clock.in-sync { display: none; }
+body.theater .tile-label .clock.in-sync { display: inline; }
+body.theater .shared-clock { display: none; }
 .transport { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
 /* Equal halves keep play/pause exactly centered under the tiles. */
 .transport-half { display: flex; align-items: center; justify-content: flex-start; gap: 10px; }
@@ -786,7 +794,22 @@ body.theater .pill { background: rgba(255, 255, 255, .14); color: #fff; }
 body.theater .segmented { background: rgba(255, 255, 255, .14); }
 body.theater .segmented button { color: rgba(255, 255, 255, .7); }
 body.theater .segmented button.active { background: rgba(255, 255, 255, .9); color: #000; }
-body.theater.theater-idle .controls { opacity: 0; pointer-events: none; }
+body.theater.theater-idle .controls,
+body.theater.theater-idle .theater-exit { opacity: 0; pointer-events: none; }
+/* Visible way out: phones have no Esc and iPhone Safari no fullscreen API. */
+.theater-exit { display: none; }
+body.theater .theater-exit {
+  position: fixed;
+  z-index: 56;
+  top: calc(12px + env(safe-area-inset-top));
+  right: calc(12px + env(safe-area-inset-right));
+  display: inline-flex;
+  background: rgba(0, 0, 0, .6);
+  color: #fff;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  transition: opacity var(--dur) var(--ease);
+}
 body.theater #sourceChoices,
 body.theater #manualSourceInfo,
 body.theater .ptz-layer { display: none !important; }
@@ -840,6 +863,20 @@ body.theater .ptz-layer { display: none !important; }
     box-shadow: 0 -8px 32px rgba(0, 0, 0, .2);
   }
   .controls > .controls-side:first-child { display: none; }
+  .tile-label .clock.in-sync { display: inline; }   /* phones: no shared clock in the bar */
+  /* Fullscreen on a phone: the picture centered, the bar along the bottom edge. */
+  body.theater .video-grid { align-content: center; }
+  body.theater .video-grid .video-wrap.active { align-self: center; }
+  body.theater .controls {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    transform: none;
+    justify-content: space-between;
+    border-radius: 0;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  }
+  body.theater .timeline-panel { left: 8px; right: 8px; bottom: calc(76px + env(safe-area-inset-bottom)); }
   .controls-side.end { flex: none; }
   .transport, .transport-half { display: flex; gap: 2px; }
   .round { width: 44px; height: 44px; }
