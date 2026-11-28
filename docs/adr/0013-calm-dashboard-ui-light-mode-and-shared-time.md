@@ -27,13 +27,15 @@ UI, in the style of a car dashboard:
 - **Secondary information is out of the way.** Ping, bandwidth, storage, device
   name, language, appearance, and help live in a settings sheet that is
   **closed by default**. The topbar keeps the recording status chip.
-- **Tiles** carry one small tab on the edge, outside the picture, so it never
+- **Tiles** carry one small tab on the lower left edge, outside the picture, so it never
   covers the camera's own text overlay: a state dot (green live, red live while
   the camera records that channel, blue playback, yellow connecting/seeking,
   gray paused/no picture), the channel name and the current time. The active
   tile's tab is blue. The time reads "Today"/"Yesterday" instead of a date when
   it applies. The recording state is not repeated in the top bar. There is no text badge on the picture (it stays for screen
   readers). A tile held without footage shows no timestamp.
+  Snapshot, audio and the tile menu sit in a second tab on the lower right
+  edge, styled like the name tab and always visible.
 - **The timeline folds itself:** one slim merged strip while every tile is live,
   the full lanes with toolbar in the archive (playback, pause, seek) and while
   exporting. A click into the strip enters the archive.
