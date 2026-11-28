@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1665,4 +1665,36 @@ test('a tile takes the aspect ratio of its stream', async () => {
   assert.equal(props['--ar'], '1.3333');
   const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
   assert.match(css, /--ar: 1\.7778/);
+});
+
+test('the stream info overlay shows resolution, frame rate, codec, bitrate, profile and audio', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  const sdp = { media: [
+    { type: 'video', rtpmap: { payloadType: 96, encodingName: 'H264', clockrate: 90000 }, fmtp: { parameters: { 'profile-level-id': '640029' } } },
+    { type: 'audio', rtpmap: { payloadType: 0, encodingName: 'PCMU', clockrate: 8000 } },
+  ] };
+  const info = app.describeSdp(sdp);
+  assert.equal(info.videoCodec, 'H.264 High 4.1');
+  assert.equal(info.videoTrack, 0);
+  assert.equal(info.audioCodec, 'G.711 μ-law 8 kHz');
+
+  assert.equal(app.element('streamInfo').classList.contains('hidden'), true, 'off by default');
+  tile.pipeline.tap({ type: 5, sdp });
+  tile.pipeline.framerate = [25];
+  tile.pipeline.bitrate = [3200000];
+  Object.assign(tile.video, { videoWidth: 1920, videoHeight: 1080 });
+  tile.mode = 'live';
+  tile.streamedProfile = 'Quality';
+  tile.profile = 'auto';
+  const lines = app.streamInfoLines(tile);
+  assert.equal(lines[0], '1920×1080 · 25 fps');
+  assert.equal(lines[1], 'H.264 High 4.1 · 3.2 Mbit/s');
+  assert.match(lines[2], /info\.profile\.auto.*Quality/);
+  assert.equal(lines[3], 'info.audio.off');
+
+  app.setStreamInfo(true);
+  assert.equal(app.local.get('minivms.streamInfo'), '1');
+  assert.equal(app.element('streamInfo').classList.contains('hidden'), false);
+  assert.equal(app.element('streamInfo').textContent.split('\n')[0], '1920×1080 · 25 fps');
 });

@@ -971,8 +971,9 @@
         mediaElement: video,
       });
       tile.pipeline = pipeline;
-      if (requestedAudio && MSL.Tube?.fromHandlers && pipeline.insertAfter) {
-        pipeline.insertAfter(pipeline.rtsp, MSL.Tube.fromHandlers(audioTap(tile, gen), null));
+      tile.streamInfo = null;
+      if (MSL.Tube?.fromHandlers && pipeline.insertAfter) {
+        pipeline.insertAfter(pipeline.rtsp, MSL.Tube.fromHandlers(streamTap(tile, gen, requestedAudio), null));
       }
       if (clockStart != null) seekByClock(pipeline.rtsp, clockStart);
     } catch (err) {
@@ -1544,11 +1545,39 @@
   const MSG_RTP = MSL?.MessageType?.RTP ?? 2;
   const MSG_SDP = MSL?.MessageType?.SDP ?? 5;
 
+  const H264_PROFILES = { 66: 'Baseline', 77: 'Main', 88: 'Extended', 100: 'High' };
+  const AUDIO_NAMES = { 'MPEG4-GENERIC': 'AAC', PCMU: 'G.711 μ-law', PCMA: 'G.711 A-law' };
+  const MUXED = new Set(['H264', 'MPEG4-GENERIC']);   // the tracks media-stream-library muxes, in SDP order
+
+  /** Codec, profile and track layout of a stream, read from its SDP (for the info overlay). */
+  function describeSdp(sdp) {
+    const media = (sdp?.media || []).filter((m) => m.rtpmap);
+    const muxed = media.filter((m) => MUXED.has(String(m.rtpmap.encodingName).toUpperCase()));
+    const video = media.find((m) => m.type === 'video');
+    const audio = media.find((m) => m.type === 'audio');
+    let videoCodec = video ? String(video.rtpmap.encodingName).toUpperCase() : '';
+    const pli = video?.fmtp?.parameters?.['profile-level-id'];
+    if (videoCodec === 'H264') {
+      videoCodec = 'H.264';
+      if (/^[0-9a-f]{6}$/i.test(pli || '')) {
+        const idc = parseInt(pli.slice(0, 2), 16);
+        videoCodec += ` ${H264_PROFILES[idc] || idc} ${(parseInt(pli.slice(4, 6), 16) / 10).toFixed(1)}`;
+      }
+    }
+    const audioName = audio ? String(audio.rtpmap.encodingName).toUpperCase() : '';
+    const rate = Number(audio?.rtpmap?.clockrate) || 0;
+    return {
+      videoCodec,
+      videoTrack: video ? muxed.indexOf(video) : -1,
+      audioCodec: audioName ? `${AUDIO_NAMES[audioName] || audioName}${rate ? ` ${rate / 1000} kHz` : ''}` : '',
+    };
+  }
+
   /**
-   * Watches one pipeline: reads the audio codec from the SDP, plays G.711 itself and
-   * reports codecs the browser cannot play at all.
+   * Watches one pipeline: reads the codecs from the SDP for the info overlay, plays
+   * G.711 itself and reports audio codecs the browser cannot play at all.
    */
-  function audioTap(tile, gen) {
+  function streamTap(tile, gen, withAudio) {
     let table = null;
     let payloadType = null;
     let rate = 8000;
@@ -1556,6 +1585,8 @@
     const handle = (msg) => {
       if (gen !== tile.generation) return;
       if (msg.type === MSG_SDP) {
+        tile.streamInfo = describeSdp(msg.sdp);
+        if (!withAudio) return;
         const media = msg.sdp?.media?.find((m) => m.type === 'audio' && m.rtpmap);
         const codec = String(media?.rtpmap?.encodingName || '').toUpperCase();
         table = G711[codec] || null;
@@ -2635,7 +2666,55 @@
     return visibleTiles().reduce((sum, tile) => sum + pipelineBitrate(tile.pipeline), 0);
   }
 
+  // ---- Stream info overlay ----------------------------------------------------
+
+  let streamInfoOn = store.get('streamInfo') === '1';
+
+  function trackValue(value, index) {
+    const v = Array.isArray(value) ? value[index] : value;
+    return Number(v) || 0;
+  }
+
+  /** Lines for one tile: resolution and frame rate, codec and bitrate, profile, audio. */
+  function streamInfoLines(tile) {
+    const video = tile.video;
+    const info = tile.streamInfo;
+    const lines = [];
+    const fps = info && info.videoTrack >= 0 ? trackValue(tile.pipeline?.framerate, info.videoTrack) : 0;
+    const size = video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
+    lines.push([size, fps > 0 ? `${Math.round(fps)} fps` : ''].filter(Boolean).join(' · ') || '–');
+    lines.push([info?.videoCodec, formatBitrate(pipelineBitrate(tile.pipeline))].filter(Boolean).join(' · ') || '–');
+    if (tile.mode === 'live') {
+      const name = tile.streamedProfile || t('info.profile.default');
+      lines.push(t(tile.profile && tile.profile !== 'auto' ? 'info.profile' : 'info.profile.auto', { name }));
+    } else {
+      lines.push(t('info.recording'));
+    }
+    lines.push(audioEnabled(tile) && info?.audioCodec ? t('info.audio', { codec: info.audioCodec }) : t('info.audio.off'));
+    return lines;
+  }
+
+  function updateStreamInfo() {
+    for (const tile of state.tiles) {
+      const el = $(tileId(tile, 'streamInfo'));
+      if (!el) continue;
+      const show = streamInfoOn && tile.visible && tile.channel != null && Boolean(tile.pipeline);
+      el.classList.toggle('hidden', !show);
+      if (show) el.textContent = streamInfoLines(tile).join('\n');
+    }
+  }
+
+  function setStreamInfo(on) {
+    streamInfoOn = on;
+    store.set('streamInfo', on ? '1' : '0');
+    document.querySelectorAll?.('#streamInfoSeg [data-info]').forEach((b) => {
+      b.setAttribute('aria-pressed', String((b.dataset.info === 'on') === on));
+    });
+    updateStreamInfo();
+  }
+
   function updateBandwidth() {
+    updateStreamInfo();
     const total = totalBitrate();
     recordNet('rate', total);
     $('netRate').textContent = total > 0
@@ -3226,6 +3305,10 @@
   });
 
   window.addEventListener('resize', resizeCanvas);
+  document.querySelectorAll?.('#streamInfoSeg [data-info]').forEach((b) => {
+    b.addEventListener('click', () => setStreamInfo(b.dataset.info === 'on'));
+  });
+  setStreamInfo(streamInfoOn);
 
   setInterval(() => {
     for (const tile of state.tiles) {

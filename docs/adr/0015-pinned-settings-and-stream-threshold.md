@@ -21,3 +21,10 @@ The future part of the timeline was only slightly darker and easy to miss.
   automatic profile restart. This replaces the single/multi view rule of ADR 0006.
 - Active audio is shown in yellow (`--export`), apart from the blue selection.
 - The future on the timeline is hatched (`--tl-hatch`) on top of `--tl-future`.
+- Each picture takes its stream's aspect ratio (`--ar` from `videoWidth`/
+  `videoHeight`, 16:9 until known) and is fitted into its grid cell with
+  container query units; label, tools and overlays follow the picture's edges.
+- An optional stream info overlay (settings, off by default, stored) shows per
+  tile: resolution and measured frame rate, codec with H.264 profile/level from
+  the SDP and bitrate, the stream profile in use (or "recording"), and the audio
+  format. A tap after the RTSP session now runs on every stream to read the SDP.
