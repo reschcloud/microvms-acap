@@ -32,6 +32,7 @@
   const state = {
     layout: 'auto',              // 'auto' | 1 | 2 | 4 | 6
     layoutSize: 1,               // resolved tile count
+    resolutionLadder: [],        // camera resolutions for the automatic stream size
     tiles: [],                   // one pipeline controller per tile slot
     active: 0,
     mode: 'live',                // 'live' | 'playback' | 'paused'
@@ -365,8 +366,92 @@
   /** A channel added or removed can cross the threshold: restart live tiles whose auto profile changed. */
   function refreshAutoProfiles(except = null) {
     for (const tile of state.tiles) {
-      if (tile === except || !tile.visible || tile.channel == null || tile.streamedProfile == null) continue;
-      if (tile.streamedProfile !== effectiveProfile(tile)) restartTileIfLive(tile);
+      const streamed = tile.streamed;
+      if (tile === except || !tile.visible || tile.channel == null || !streamed || streamed.auto) continue;
+      if (streamed.profile !== effectiveProfile(tile)) restartTileIfLive(tile);
+    }
+  }
+
+  // ---- Automatic resolution by tile size -------------------------------------
+  // Live tiles on "automatic" ask the camera for the smallest resolution that fills
+  // the picture sharply (resolution=WxH in the RTSP request; nothing is stored on
+  // the camera). Only a sparse ladder of the camera's own resolutions is used, so
+  // clients with similar windows request identical streams the camera can share.
+
+  const RES_STABLE_MS = 2000;   // a new tile size must hold this long before a switch
+  const RES_DOWN_MARGIN = 1.25; // switch down only with this much room to spare
+
+  /** Sparse ladder (each rung >= 1.5x wider) of the resolutions in the native aspect ratio. */
+  function resolutionLadder(list) {
+    const all = String(list || '').split(',')
+      .map((v) => /^\s*(\d+)x(\d+)\s*$/i.exec(v)).filter(Boolean)
+      .map((m) => ({ w: Number(m[1]), h: Number(m[2]) })).filter((r) => r.w > 0 && r.h > 0);
+    if (!all.length) return [];
+    const native = all.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+    const ratio = native.w / native.h;
+    const same = all.filter((r) => Math.abs(r.w / r.h - ratio) < 0.02).sort((a, b) => a.w - b.w);
+    const ladder = [];
+    for (const r of same) {
+      if (r.w < 480 && r !== native) continue;
+      if (!ladder.length || r.w >= ladder[ladder.length - 1].w * 1.5) ladder.push(r);
+    }
+    if (ladder[ladder.length - 1] !== native) {
+      // The native size always belongs to the ladder; it replaces a rung that is too close.
+      if (ladder.length && native.w < ladder[ladder.length - 1].w * 1.25) ladder.pop();
+      ladder.push(native);
+    }
+    return ladder;
+  }
+
+  async function loadResolutions() {
+    try {
+      const p = await fetchParams('Properties.Image.Resolution');
+      state.resolutionLadder = resolutionLadder(p['root.Properties.Image.Resolution'] ?? p['Properties.Image.Resolution']);
+    } catch (e) { state.resolutionLadder = []; }
+  }
+
+  const resText = (r) => `${r.w}x${r.h}`;
+  const isAutoStream = (tile) => (!tile.profile || tile.profile === 'auto') && !tile.resolution;
+
+  /** Device pixels the picture of a tile covers in width. */
+  function tilePixelWidth(tile) {
+    const css = tile.video?.clientWidth || tile.el?.clientWidth || 0;
+    return css * (window.devicePixelRatio || 1);
+  }
+
+  /** The smallest rung that fills `need` device pixels (10 % upscaling is fine). */
+  function rungFor(need) {
+    const ladder = state.resolutionLadder || [];
+    if (!ladder.length) return null;
+    if (!(need > 0)) return [...ladder].reverse().find((r) => r.w <= 1920) || ladder[0];
+    return ladder.find((r) => r.w >= need * 0.9) || ladder[ladder.length - 1];
+  }
+
+  function autoResolution(tile) {
+    if (!isAutoStream(tile) || tile.autoFallback) return null;
+    return rungFor(tilePixelWidth(tile));
+  }
+
+  /** What a live request of this tile asks for: auto resolution, or profile plus manual resolution. */
+  function liveChoice(tile) {
+    const res = autoResolution(tile);
+    if (res) return { auto: true, profile: '', res: resText(res) };
+    return { auto: false, profile: effectiveProfile(tile), res: tile.resolution || '' };
+  }
+
+  /** 1 s tick: follow a changed tile size once it has been stable for a moment. */
+  function followTileSizes(now = Date.now()) {
+    for (const tile of visibleTiles()) {
+      const streamed = tile.streamed;
+      if (!streamed?.auto || tile.mode !== 'live' || tile.pendingSeek != null || tile.streamStatus !== 'playing') continue;
+      const need = Math.round(tilePixelWidth(tile));
+      if (tile.resNeed !== need) { tile.resNeed = need; tile.resNeedSince = now; continue; }
+      if (now - tile.resNeedSince < RES_STABLE_MS) continue;
+      const current = Number(streamed.res.split('x')[0]);
+      const up = rungFor(need);
+      const down = rungFor(need * RES_DOWN_MARGIN);
+      const target = up && up.w > current ? up : (down && down.w < current ? down : null);
+      if (target && resText(target) !== streamed.res) goLive(true, tile);
     }
   }
 
@@ -421,9 +506,8 @@
     streamSel.replaceChildren();
     const auto = document.createElement('option');
     auto.value = '';
-    auto.textContent = autoProfileName()
-      ? `${t('tile.stream.auto')} – ${autoProfileName()}`
-      : t('tile.stream.auto');
+    auto.textContent = state.resolutionLadder?.length ? t('tile.stream.autoSize')
+      : autoProfileName() ? `${t('tile.stream.auto')} – ${autoProfileName()}` : t('tile.stream.auto');
     streamSel.appendChild(auto);
     for (const p of state.streamProfiles) {
       const o = document.createElement('option');
@@ -964,7 +1048,7 @@
         if (tile.mode === 'live') goLive(false, tile);
         else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
       } else if (tile.mode === 'live' && tile.pendingSeek == null && !tile.autoFallback
-        && (!tile.profile || tile.profile === 'auto') && autoProfileName()) {
+        && isAutoStream(tile) && (state.resolutionLadder?.length || autoProfileName())) {
         // The automatically chosen profile may not be playable here: retry once with the camera default.
         tile.autoFallback = true;
         goLive(false, tile);
@@ -1044,12 +1128,12 @@
 
   function liveParameters(tile = activeTile()) {
     const params = [`camera=${tile.channel}`];
-    const profile = effectiveProfile(tile);
-    tile.streamedProfile = profile;
+    const choice = liveChoice(tile);
+    tile.streamed = choice;
     // Profile first, explicit values after it override it ("last value wins")
-    if (profile) params.push(`streamprofile=${encodeURIComponent(profile)}`);
+    if (choice.profile) params.push(`streamprofile=${encodeURIComponent(choice.profile)}`);
     params.push('videocodec=h264', ...audioParams(tile));
-    if (tile.resolution) params.push(`resolution=${tile.resolution}`);
+    if (choice.res) params.push(`resolution=${choice.res}`);
     return params;
   }
 
@@ -2729,8 +2813,12 @@
     ].filter(Boolean);
     if (!lines.length) lines.push('–');
     if (tile.mode === 'live') {
-      const name = tile.streamedProfile || t('info.profile.default');
-      lines.push(t(tile.profile && tile.profile !== 'auto' ? 'info.profile' : 'info.profile.auto', { name }));
+      const streamed = tile.streamed || {};
+      if (streamed.auto) lines.push(t('info.profile.autoSize'));
+      else {
+        const name = streamed.profile || t('info.profile.default');
+        lines.push(t(tile.profile && tile.profile !== 'auto' ? 'info.profile' : 'info.profile.auto', { name }));
+      }
     } else {
       lines.push(t('info.recording'));
     }
@@ -2820,6 +2908,7 @@
   }
 
   function updateBandwidth() {
+    followTileSizes();
     updateStreamInfo();
     const total = totalBitrate();
     recordNet('rate', total);
@@ -3521,7 +3610,7 @@
     updatePing();
     loadDeviceInfo();
     loadStorage();
-    await Promise.all([loadChannels(), loadStreamProfiles()]);
+    await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions()]);
     if (session && Array.isArray(session.channels)) {
       session.channels.forEach((camera, index) => {
         const tile = state.tiles[index];

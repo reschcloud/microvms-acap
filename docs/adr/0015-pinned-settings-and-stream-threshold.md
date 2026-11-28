@@ -51,3 +51,13 @@ The future part of the timeline was only slightly darker and easy to miss.
   the shared time. Leaving the phone layout starts the other tiles again.
 - (0.5.7) Fullscreen has a visible exit button; taps and keys wake the hidden
   controls. White on the active tab uses `--accent-strong`.
+- (after 0.5.8) Automatic live streams are sized by the tile: the camera's
+  `Properties.Image.Resolution` list is reduced to a sparse ladder in the native
+  aspect ratio (each rung at least 1.5x wider, the native size always included),
+  and a live tile requests the smallest rung that covers its picture width in
+  device pixels (`resolution=WxH`, no stream profile, nothing stored on the
+  camera). A changed tile size is followed after 2 s of stability; stepping
+  down needs 25 % room to spare. Manual profile or resolution wins; a rejected
+  request falls back once to the camera default. Without a resolution list the
+  stream-count rule above still applies. Playback is unaffected (recordings are
+  not transcoded).

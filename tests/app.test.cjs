@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1686,7 +1686,7 @@ test('the stream info overlay shows resolution, frame rate, codec, bitrate, prof
   tile.pipeline.bitrate = [3200000];
   Object.assign(tile.video, { videoWidth: 1920, videoHeight: 1080 });
   tile.mode = 'live';
-  tile.streamedProfile = 'Quality';
+  tile.streamed = { auto: false, profile: 'Quality', res: '' };
   tile.profile = 'auto';
   const lines = app.streamInfoLines(tile);
   assert.equal(lines.length, 6, 'every value on its own line');
@@ -1788,4 +1788,42 @@ test('a tile that gets a channel joins the mode of the others (no live beside ar
   select.events.change();
   assert.equal(empty.mode, 'live', 'the others are live, so is the new tile');
   assert.ok(!empty.pipeline.parameters.some((p) => p.startsWith('recordingid=')));
+});
+
+test('automatic stream size: a sparse ladder of camera resolutions, chosen by tile pixels', async () => {
+  const app = await browser();
+  const list = '3840x2160,2688x1512,1920x1080,1280x960,1280x720,1024x576,800x450,640x480,640x360,480x270,320x180';
+  assert.equal(app.resolutionLadder(list).map((r) => `${r.w}x${r.h}`).join(','), '480x270,800x450,1280x720,1920x1080,3840x2160');
+  app.route((url) => (url.searchParams.get('group') === 'Properties.Image.Resolution' ? `root.Properties.Image.Resolution=${list}` : undefined));
+  await app.loadResolutions();
+  const tile = app.state.tiles[0];
+  tile.profile = 'auto';
+  tile.resolution = '';
+  tile.video.clientWidth = 800;                                  // 800 device pixels
+  assert.ok(app.liveParameters(tile).includes('resolution=800x450'));
+  assert.equal(app.liveParameters(tile).some((p) => p.startsWith('streamprofile=')), false);
+  app.win.devicePixelRatio = 2;                                  // retina: 1600 px
+  assert.ok(app.liveParameters(tile).includes('resolution=1920x1080'));
+  tile.resolution = '640x360';                                   // a manual choice wins
+  assert.ok(app.liveParameters(tile).includes('resolution=640x360'));
+  tile.resolution = '';
+
+  // A bigger tile switches up only after the size has been stable for 2 s.
+  app.goLive(true, tile);
+  tile.streamStatus = 'playing';
+  const before = tile.pipeline;
+  tile.video.clientWidth = 1900;                                 // 3800 px
+  app.followTileSizes(1000);
+  app.followTileSizes(2500);
+  assert.equal(tile.pipeline, before, 'not yet: size must hold 2 s');
+  app.followTileSizes(3100);
+  assert.notEqual(tile.pipeline, before);
+  assert.ok(tile.pipeline.parameters.includes('resolution=3840x2160'));
+  // Slightly smaller is not enough to step down (hysteresis).
+  tile.streamStatus = 'playing';
+  const big = tile.pipeline;
+  tile.video.clientWidth = 1700;                                 // 3400 px, 3400*1.25 > 1920
+  app.followTileSizes(4000);
+  app.followTileSizes(6100);
+  assert.equal(tile.pipeline, big);
 });
