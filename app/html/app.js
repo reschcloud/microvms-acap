@@ -88,6 +88,8 @@
       autoFallback: false,         // auto profile failed once -> camera default
       audio: false,                // audio track requested
       audioFailed: false,          // audio caused an RTSP error; retried muted
+      audioAnyCodec: false,        // audiocodec=aac was rejected: take the camera's codec
+      g711: null,                  // Web Audio output of the G.711 tap (gain node)
       muteUntilPlaying: false,     // unmute after the next playing event
       lastFrame: null,             // canvas with the last visible frame (pause/snapshot)
       picker: null,                // immediate channel chooser for empty tiles
@@ -360,6 +362,7 @@
   function loadTilePreferences(tile) {
     tile.autoFallback = false;
     tile.audioFailed = false;
+    tile.audioAnyCodec = false;
     tile.profile = 'auto';
     tile.resolution = '';
     if (tile.channel == null) return;
@@ -843,6 +846,10 @@
       try { tile.pipeline.close(); } catch (e) { /* ignore */ }
       tile.pipeline = null;
     }
+    if (tile.g711) {
+      try { tile.g711.disconnect(); } catch (e) { /* ignore */ }
+      tile.g711 = null;
+    }
   }
 
   function setStreamStatus(tile, status, msg = '') {
@@ -909,6 +916,11 @@
         tile.streamTimer = setTimeout(() => {
           if (tile.generation === closedGen && isCurrentIntent(intent, tile)) goLive(false, tile);
         }, 2000);
+      } else if (rejected && parameters.includes('audiocodec=aac') && !tile.audioAnyCodec && tile.pendingSeek == null) {
+        // Intercoms often refuse AAC and only send their configured codec (G.711): ask for that.
+        tile.audioAnyCodec = true;
+        if (tile.mode === 'live') goLive(false, tile);
+        else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
       } else if (rejected && requestedAudio && !tile.audioFailed && tile.pendingSeek == null) {
         // Only an RTSP rejection can be caused by audio (e.g. unsupported AAC); a timeout
         // or a broken connection is not. Retry once without audio for this session; the
@@ -942,6 +954,9 @@
         mediaElement: video,
       });
       tile.pipeline = pipeline;
+      if (requestedAudio && MSL.Tube?.fromHandlers && pipeline.insertAfter) {
+        pipeline.insertAfter(pipeline.rtsp, MSL.Tube.fromHandlers(audioTap(tile, gen), null));
+      }
       if (clockStart != null) seekByClock(pipeline.rtsp, clockStart);
     } catch (err) {
       fail(t('video.connectFailed', { msg: err.message }));
@@ -994,7 +1009,7 @@
 
   /** A recording without an audio track is requested without audio. */
   const audioParams = (tile, rec = null) => (audioEnabled(tile) && rec?.hasAudio !== false
-    ? ['audio=1', 'audiocodec=aac'] : ['audio=0']);
+    ? ['audio=1', ...(tile.audioAnyCodec ? [] : ['audiocodec=aac'])] : ['audio=0']);
 
   function liveParameters(tile = activeTile()) {
     const params = [`camera=${tile.channel}`];
@@ -1436,10 +1451,111 @@
     use.setAttribute('href', on ? '#ic-speaker' : '#ic-speaker-off');
   }
 
+  // ---- G.711 (intercoms) -------------------------------------------------------
+  // MSE plays AAC only. Axis intercoms send G.711 (and refuse audiocodec=aac), so the
+  // tile taps the RTP packets, decodes them here and plays them through Web Audio,
+  // delayed by the video's buffer so that sound and picture stay together.
+
+  const G711 = (() => {
+    const ulaw = new Float32Array(256);
+    const alaw = new Float32Array(256);
+    for (let i = 0; i < 256; i++) {
+      const u = ~i & 0xff;
+      const t = (((u & 0x0f) << 3) + 0x84) << ((u & 0x70) >> 4);
+      ulaw[i] = ((u & 0x80) ? 0x84 - t : t - 0x84) / 32768;
+      const a = i ^ 0x55;
+      const seg = (a & 0x70) >> 4;
+      let v = (a & 0x0f) << 4;
+      v = seg === 0 ? v + 8 : (v + 0x108) << (seg - 1);
+      alaw[i] = ((a & 0x80) ? v : -v) / 32768;
+    }
+    return { PCMU: ulaw, PCMA: alaw };
+  })();
+
+  /** The payload of one RTP packet (CSRCs, header extension and padding removed). */
+  function rtpPayload(buf) {
+    if (!buf || buf.length < 12) return null;
+    let start = 12 + (buf[0] & 0x0f) * 4;
+    if (buf[0] & 0x10) {
+      if (buf.length < start + 4) return null;
+      start += 4 + ((buf[start + 2] << 8) | buf[start + 3]) * 4;
+    }
+    const end = (buf[0] & 0x20) ? buf.length - buf[buf.length - 1] : buf.length;
+    return start < end ? buf.subarray(start, end) : null;
+  }
+
+  let audioCtx = null;
+  /** Created and resumed from a user gesture; null without Web Audio. */
+  function audioContext() {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!audioCtx && Ctor) audioCtx = new Ctor();
+    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => { /* next gesture */ });
+    return audioCtx;
+  }
+
+  const MSG_RTP = MSL?.MessageType?.RTP ?? 2;
+  const MSG_SDP = MSL?.MessageType?.SDP ?? 5;
+
+  /**
+   * Watches one pipeline: reads the audio codec from the SDP, plays G.711 itself and
+   * reports codecs the browser cannot play at all.
+   */
+  function audioTap(tile, gen) {
+    let table = null;
+    let payloadType = null;
+    let rate = 8000;
+    let next = 0;
+    return (msg) => {
+      if (gen !== tile.generation) return;
+      if (msg.type === MSG_SDP) {
+        const media = msg.sdp?.media?.find((m) => m.type === 'audio' && m.rtpmap);
+        const codec = String(media?.rtpmap?.encodingName || '').toUpperCase();
+        table = G711[codec] || null;
+        payloadType = table ? media.rtpmap.payloadType : null;
+        rate = Number(media?.rtpmap?.clockrate) || 8000;
+        if (codec && codec !== 'MPEG4-GENERIC' && !table) audioCodecUnsupported(tile, codec);
+        return;
+      }
+      if (msg.type !== MSG_RTP || !table || (msg.data[1] & 0x7f) !== payloadType) return;
+      const video = tile.video;
+      const ctx = audioCtx;
+      if (video.muted || video.paused || !ctx || ctx.state !== 'running') { next = 0; return; }
+      const payload = rtpPayload(msg.data);
+      if (!payload) return;
+      const buffer = ctx.createBuffer(1, payload.length, rate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < payload.length; i++) out[i] = table[payload[i]];
+      if (!tile.g711) {
+        tile.g711 = ctx.createGain();
+        tile.g711.connect(ctx.destination);
+      }
+      // The packet arrives together with the newest buffered frame, which the video
+      // shows (buffered end - currentTime) seconds later.
+      const ranges = video.buffered;
+      const lag = ranges?.length ? Math.max(0, ranges.end(ranges.length - 1) - video.currentTime) : 0;
+      const target = ctx.currentTime + lag;
+      if (!next || Math.abs(next - target) > 0.15) next = target;
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(tile.g711);
+      source.start(next);
+      next += buffer.duration;
+    };
+  }
+
+  function audioCodecUnsupported(tile, codec) {
+    if (tile.audioFailed) return;
+    tile.audioFailed = true;
+    applyTileMuted(tile);
+    updateTileAudio(tile);
+    toast(t('tile.audio.codec', { codec }), true);
+  }
+
   /** First user gesture: browsers allow unmuted playback from now on. */
   function unlockAudio() {
     if (audioUnlocked) return;
     audioUnlocked = true;
+    if (state.tiles.some((tile) => tile.audio)) audioContext();
     state.tiles.forEach(applyTileMuted);
   }
 
@@ -1447,6 +1563,7 @@
     if (tile.channel == null) return;
     if (on && !audioSupported()) { toast(t('tile.audio.unavailable'), true); return; }
     audioUnlocked = true;
+    if (on) audioContext();
     if (on) tile.audioFailed = false;
     tile.audio = on;
     tile.muteUntilPlaying = on;

@@ -118,6 +118,7 @@
       'tile.audio.on': 'Ton an',
       'tile.audio.unavailable': 'Audio wird von diesem Browser nicht unterstützt.',
       'tile.audio.failed': 'Die Kamera lehnt den Ton ab ({reason}). Das Bild läuft ohne Ton weiter.',
+      'tile.audio.codec': 'Die Kamera sendet den Ton als {codec}. Der Browser spielt nur AAC und G.711 ab; stelle in der Kamera unter Audio eine dieser Kodierungen ein.',
 
       'video.reconnect': 'Verbindung getrennt – verbinde neu…',
       'video.connecting': 'Video wird geladen…',
@@ -357,6 +358,7 @@
       'tile.audio.on': 'Audio on',
       'tile.audio.unavailable': 'Audio is not supported by this browser.',
       'tile.audio.failed': 'The camera rejected audio ({reason}). Video continues without sound.',
+      'tile.audio.codec': 'The camera sends audio as {codec}. The browser plays only AAC and G.711; choose one of them in the camera\'s audio settings.',
 
       'video.reconnect': 'Connection lost – reconnecting…',
       'video.connecting': 'Loading video…',

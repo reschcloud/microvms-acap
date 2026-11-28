@@ -101,10 +101,15 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     confirm: (msg) => { messages.push(msg); return options?.confirm ?? true; },
     I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : ''), lang: 'de' },
-    mediaStreamLibrary: { Html5VideoPipeline: class {
-      constructor(opts) { this.parameters = opts.rtsp.parameters; this.rtsp = { play() {} }; this.ready = Promise.resolve(); }
-      close() {}
-    } },
+    mediaStreamLibrary: {
+      Html5VideoPipeline: class {
+        constructor(opts) { this.parameters = opts.rtsp.parameters; this.rtsp = { play() {} }; this.ready = Promise.resolve(); }
+        insertAfter(at, tube) { this.tap = tube.handler; }
+        close() {}
+      },
+      Tube: { fromHandlers: (handler) => ({ handler }) },
+      MessageType: { RTP: 2, SDP: 5 },
+    },
   };
   context.window = context;
   vm.runInNewContext(source, context);
@@ -533,6 +538,13 @@ test('audio rejected by the camera falls back to a muted video stream', async ()
   app.element('tileAudio').events.click();
   assert.equal(tile.audio, true);
   assert.ok(tile.pipeline.parameters.includes('audio=1'));
+  assert.ok(tile.pipeline.parameters.includes('audiocodec=aac'));
+  // First rejection: ask for the camera's own codec (G.711 on intercoms) instead of AAC.
+  tile.pipeline.rtsp.onError(new Error('RTSP/1.0 400 Bad Request'));
+  assert.equal(tile.audioAnyCodec, true);
+  assert.ok(tile.pipeline.parameters.includes('audio=1'));
+  assert.equal(tile.pipeline.parameters.includes('audiocodec=aac'), false);
+  // Second rejection: muted video.
   tile.pipeline.rtsp.onError(new Error('RTSP/1.0 400 Bad Request'));
   assert.equal(tile.audio, false);
   assert.equal(tile.audioFailed, true);
@@ -1115,6 +1127,7 @@ test('only an RTSP rejection disables audio, and only for this session', async (
   app.element('tileAudio').events.click();
   assert.equal(app.local.get('minivms.audio.1'), '1');
   tile.pipeline.rtsp.onError(new Error('RTSP/1.0 415 Unsupported Media Type'));
+  tile.pipeline.rtsp.onError(new Error('RTSP/1.0 415 Unsupported Media Type'));
   assert.equal(tile.audio, false);
   assert.equal(app.local.get('minivms.audio.1'), '1', 'the saved preference stays');
 
@@ -1532,4 +1545,50 @@ test('an aborted early play() (Safari) is retried when the video can play, not r
   tile.video.events.canplay();
   await tick();
   assert.equal(calls, 2);
+});
+
+test('G.711 from an intercom is decoded and played in step with the video', async () => {
+  const app = await browser();
+  const started = [];
+  app.win.AudioContext = class {
+    constructor() { this.state = 'running'; this.currentTime = 10; this.destination = {}; }
+    resume() { return Promise.resolve(); }
+    createGain() { return { connect() {}, disconnect() {} }; }
+    createBuffer(ch, length, rate) {
+      const data = new Float32Array(length);
+      return { duration: length / rate, rate, getChannelData: () => data, data };
+    }
+    createBufferSource() { return { connect() {}, start(at) { started.push({ at, buffer: this.buffer }); } }; }
+  };
+  const tile = app.state.tiles[0];
+  app.element('tileAudio').events.click();
+  const tap = tile.pipeline.tap;
+  assert.equal(typeof tap, 'function');
+  tap({ type: 5, sdp: { media: [
+    { type: 'video', rtpmap: { payloadType: 96, encodingName: 'H264', clockrate: 90000 } },
+    { type: 'audio', rtpmap: { payloadType: 0, encodingName: 'PCMU', clockrate: 8000 } },
+  ] } });
+  Object.assign(tile.video, { muted: false, paused: false, currentTime: 4,
+    buffered: { length: 1, end: () => 4.3 } });
+  const packet = (payload) => Uint8Array.from([0x80, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, ...payload]);
+  tap({ type: 2, data: packet(new Array(160).fill(0xff)) });
+  tap({ type: 2, data: packet([0x00, 0x80]) });
+  tap({ type: 2, data: Uint8Array.from([0x80, 96, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 9]) });   // video
+  assert.equal(started.length, 2);
+  assert.ok(Math.abs(started[0].at - 10.3) < 1e-9);          // delayed by the video buffer
+  assert.ok(Math.abs(started[1].at - 10.32) < 1e-9);         // gapless after 160 samples
+  assert.equal(started[0].buffer.data[0], 0);                 // μ-law 0xff is silence
+  assert.ok(started[1].buffer.data[0] < -0.98 && started[1].buffer.data[1] > 0.98);
+  tile.video.paused = true;
+  tap({ type: 2, data: packet([1, 2]) });
+  assert.equal(started.length, 2);
+});
+
+test('an audio codec the browser cannot play turns audio off with a hint', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  app.element('tileAudio').events.click();
+  tile.pipeline.tap({ type: 5, sdp: { media: [{ type: 'audio', rtpmap: { payloadType: 97, encodingName: 'opus', clockrate: 48000 } }] } });
+  assert.equal(tile.audioFailed, true);
+  assert.match(app.element('toast').textContent, /tile\.audio\.codec.*OPUS/);
 });
