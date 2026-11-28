@@ -1,0 +1,23 @@
+# ADR 0015: Pinned settings, stream threshold and hatched future
+
+**Status:** Implemented
+
+## Context
+
+The settings sheet covered the right part of the page, so the connection graphs
+could not be watched next to the picture. In the multi view every tile used the
+smallest stream profile, which made two side-by-side cameras needlessly blurry.
+The future part of the timeline was only slightly darker and easy to miss.
+
+## Decision
+
+- The settings sheet has a pin button (desktop only). Pinned and open, the body
+  gets right padding of the sheet's width, the page shrinks and nothing is
+  covered; the timeline canvas is resized. The pin state is stored.
+- An open tile menu closes on any press outside of it.
+- The automatic stream profile counts the visible tiles with a channel: up to
+  two streams take the largest resolvable profile, three or more the smallest.
+  When a channel is added or removed and the result changes, live tiles on the
+  automatic profile restart. This replaces the single/multi view rule of ADR 0006.
+- Active audio is shown in yellow (`--export`), apart from the blue selection.
+- The future on the timeline is hatched (`--tl-hatch`) on top of `--tl-future`.

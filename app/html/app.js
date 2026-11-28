@@ -345,11 +345,23 @@
       .sort((a, b) => a.pixels - b.pixels || a.bitrate - b.bitrate || a.index - b.index);
   }
 
-  /** Single view gets the largest resolvable profile, multi view the smallest. */
+  /** Tiles that show a channel; the small profile only pays off above two streams. */
+  const activeStreamCount = () => state.tiles.filter((tile) => tile.visible && tile.channel != null).length;
+  const SMALL_STREAMS_ABOVE = 2;
+
+  /** Up to two streams get the largest resolvable profile, more streams the smallest. */
   function autoProfileName() {
     const ranked = rankedProfiles();
     if (!ranked.length) return '';
-    return (state.layoutSize > 1 ? ranked[0] : ranked[ranked.length - 1]).profile.name;
+    return (activeStreamCount() > SMALL_STREAMS_ABOVE ? ranked[0] : ranked[ranked.length - 1]).profile.name;
+  }
+
+  /** A channel added or removed can cross the threshold: restart live tiles whose auto profile changed. */
+  function refreshAutoProfiles(except = null) {
+    for (const tile of state.tiles) {
+      if (tile === except || !tile.visible || tile.channel == null || tile.streamedProfile == null) continue;
+      if (tile.streamedProfile !== effectiveProfile(tile)) restartTileIfLive(tile);
+    }
   }
 
   function effectiveProfile(tile) {
@@ -607,6 +619,7 @@
     } else {
       playAt(wall, { clearOldStream: true, tile });
     }
+    if ((prev == null) !== (cam == null)) refreshAutoProfiles(tile);
 
     updateAllTileUi();
     updateModeUi(activeTile());
@@ -1014,6 +1027,7 @@
   function liveParameters(tile = activeTile()) {
     const params = [`camera=${tile.channel}`];
     const profile = effectiveProfile(tile);
+    tile.streamedProfile = profile;
     // Profile first, explicit values after it override it ("last value wins")
     if (profile) params.push(`streamprofile=${encodeURIComponent(profile)}`);
     params.push('videocodec=h264', ...audioParams(tile));
@@ -1692,6 +1706,7 @@
       line: cssVar('--line', '#2a313b'),
       text: cssVar('--muted', '#8a94a3'),
       future: cssVar('--tl-future', 'rgba(0,0,0,0.35)'),
+      hatch: cssVar('--tl-hatch', 'rgba(255,255,255,0.08)'),
       continuous: cssVar('--continuous', '#3b82f6'),
       triggered: cssVar('--triggered', '#f59e0b'),
       scheduled: cssVar('--scheduled', '#a855f7'),
@@ -1716,6 +1731,7 @@
   // Keep in sync with .tl-label / .tl-label.head in style.css.
   const LANE_TOP = 28;
   const LANE_HEIGHT = 36;
+  const HATCH_PX = 8;            // spacing of the future hatching
   const FONT_PX = 15;           // the one text size of the UI, also on the canvas
   const TICK_MIN_PX = 96;       // room for a date label at that size
 
@@ -1990,6 +2006,19 @@
       const xn = Math.max(0, xOf(now));
       ctx.fillStyle = COLORS.future;
       ctx.fillRect(xn, 0, W - xn, H);
+      ctx.save();                                      // hatched: clearly not recorded yet
+      ctx.beginPath();
+      ctx.rect(xn, 0, W - xn, H);
+      ctx.clip();
+      ctx.strokeStyle = COLORS.hatch;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let x = Math.floor(xn / HATCH_PX) * HATCH_PX - H; x < W; x += HATCH_PX) {
+        ctx.moveTo(x, H);
+        ctx.lineTo(x + H, 0);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
 
     const step = TICK_STEPS.find((s) => (W / (span / s)) >= TICK_MIN_PX) || DAY;
@@ -2910,17 +2939,41 @@
 
   function setInspector(open) {
     const panel = $('inspector');
+    const pinnedBefore = document.body?.classList?.contains?.('inspector-open') && document.body.classList.contains('inspector-pinned');
     document.body?.classList?.toggle?.('inspector-open', open);
     panel.classList.toggle('open', open);
     panel.setAttribute('aria-hidden', String(!open));
     $('btnInspector').setAttribute('aria-expanded', String(open));
     store.set('inspector', open ? '1' : '0');
+    if (pinnedBefore || (open && inspectorPinned)) resizeCanvas();
   }
+
+  /** Pinned, the sheet takes its own column and the page shrinks instead of being covered. */
+  let inspectorPinned = store.get('inspectorPinned') === '1';
+  function setInspectorPinned(pinned) {
+    inspectorPinned = pinned;
+    document.body?.classList?.toggle?.('inspector-pinned', pinned);
+    const btn = $('btnInspectorPin');
+    btn.setAttribute('aria-pressed', String(pinned));
+    btn.classList.toggle('active', pinned);
+    const label = t(pinned ? 'inspector.unpin' : 'inspector.pin');
+    btn.setAttribute('data-tip', label);
+    btn.setAttribute('aria-label', label);
+    store.set('inspectorPinned', pinned ? '1' : '0');
+    if ($('inspector').classList.contains('open')) resizeCanvas();
+  }
+  $('btnInspectorPin').addEventListener('click', () => setInspectorPinned(!inspectorPinned));
+  setInspectorPinned(inspectorPinned);
 
   const toggleInspector = () => setInspector(!$('inspector').classList.contains('open'));
   $('btnInspector').addEventListener('click', toggleInspector);
   $('btnInspectorClose').addEventListener('click', () => setInspector(false));
   document.addEventListener?.('pointerdown', (ev) => {
+    // An open tile menu closes on any press outside of it.
+    for (const tile of state.tiles) {
+      const menu = $(tileId(tile, 'tileOptions'));
+      if (menu?.open && !menu.contains?.(ev.target)) menu.open = false;
+    }
     if (ev.target.closest?.('.channel-picker')) return;
     state.tiles.forEach((tile) => hideChannelPicker(tile));
   });

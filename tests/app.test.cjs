@@ -697,10 +697,13 @@ test('layout and stream defaults follow channel count and view mode', async () =
   assert.deepEqual(app.rankedProfiles().map((x) => x.profile.name), ['low', 'mid', 'high']);
   const tile = app.state.tiles[0];
   tile.profile = 'auto';
-  app.state.layoutSize = 1;
+  const show = (n) => app.state.tiles.forEach((t, i) => { t.visible = i < 4; t.channel = i < n ? i + 1 : null; });
+  show(1);
   assert.equal(app.effectiveProfile(tile), 'high');
-  app.state.layoutSize = 4;
-  assert.equal(app.effectiveProfile(tile), 'low');
+  show(2);
+  assert.equal(app.effectiveProfile(tile), 'high', 'two streams still get the large profile');
+  show(3);
+  assert.equal(app.effectiveProfile(tile), 'low', 'above two streams the small one');
   tile.profile = 'mid';
   assert.equal(app.effectiveProfile(tile), 'mid');
 });
@@ -1188,7 +1191,7 @@ test('light and dark mode follow the saved choice and refresh the timeline color
   assert.ok(html.indexOf("localStorage.getItem('minivms.theme')") < html.indexOf('style.css'));
   for (const theme of ['dark', 'light']) {
     const block = css.match(new RegExp(`:root\\[data-theme="${theme}"\\][^{]*\\{([^}]*)\\}`))[1];
-    for (const token of ['--bg', '--text', '--muted', '--accent', '--tl-bg', '--tl-future', '--tl-playhead', '--sel', '--tl-night-rgb', '--tl-night-alpha', '--tl-day-rgb', '--tl-day-alpha']) {
+    for (const token of ['--bg', '--text', '--muted', '--accent', '--tl-bg', '--tl-future', '--tl-hatch', '--tl-playhead', '--sel', '--tl-night-rgb', '--tl-night-alpha', '--tl-day-rgb', '--tl-day-alpha']) {
       assert.match(block, new RegExp(`${token}:`), `${theme} ${token}`);
     }
   }
@@ -1620,4 +1623,31 @@ test('on iPhone the G.711 sound ignores the silent switch and starts on a tap', 
   assert.equal(started[0].buffer.duration, 2 / 8000);         // resampled to 48 kHz, same length
   // A broken packet must not throw into the video stream.
   tile.pipeline.tap({ type: 2, data: null });
+});
+
+test('an open tile menu closes on a press outside of it', async () => {
+  const app = await browser();
+  const menu = app.element('tileOptions');
+  menu.open = true;
+  menu.contains = (node) => node === menu;
+  const press = (target) => app.win.document.events.pointerdown.forEach((fn) => fn({ target }));
+  press(menu);
+  assert.equal(menu.open, true);
+  press(app.element('timeline'));
+  assert.equal(menu.open, false);
+});
+
+test('the settings sheet can be pinned so the page makes room for it', async () => {
+  const app = await browser();
+  const classes = new Set();
+  app.win.document.body = { classList: {
+    toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) } };
+  app.element('btnInspector').events.click();
+  app.element('btnInspectorPin').events.click();
+  assert.ok(classes.has('inspector-pinned') && classes.has('inspector-open'));
+  assert.equal(app.local.get('minivms.inspectorPinned'), '1');
+  app.element('btnInspectorPin').events.click();
+  assert.equal(classes.has('inspector-pinned'), false);
+  const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
+  assert.match(css, /body\.inspector-pinned\.inspector-open \{ padding-right/);
 });
