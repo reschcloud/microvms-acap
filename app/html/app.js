@@ -16,6 +16,8 @@
   'use strict';
 
   const MSL = window.mediaStreamLibrary;
+  // The build appends ?v=<manifest version> to every script URL (see Dockerfile).
+  const APP_VERSION = (/[?&]v=([^&#]+)/.exec(document.currentScript?.src || '') || [])[1] || '';
   const { t } = window.I18N;
   const $ = (id) => document.getElementById(id);
 
@@ -2813,7 +2815,7 @@
       el.classList.toggle('hidden', !show);
       if (show) el.textContent = streamInfoLines(tile).join('\n');
     }
-    $('deviceLoad')?.classList.toggle('hidden', !streamInfoOn);
+    $('diagDetails')?.classList.toggle('hidden', !streamInfoOn);
   }
 
   function setStreamInfo(on) {
@@ -2823,7 +2825,7 @@
       b.setAttribute('aria-pressed', String((b.dataset.info === 'on') === on));
     });
     updateStreamInfo();
-    if (on) updateDeviceLoad();
+    if (on) { updateDeviceLoad(); updatePing(); }
   }
 
   // ---- Camera load (diagnostics) ---------------------------------------------
@@ -2889,6 +2891,7 @@
   function updateBandwidth() {
     followTileSizes();
     updateStreamInfo();
+    if (!streamInfoOn) return;
     const total = totalBitrate();
     recordNet('rate', total);
     $('netRate').textContent = total > 0
@@ -2959,6 +2962,7 @@
   }
 
   async function updatePing() {
+    if (!streamInfoOn) return;       // connection figures are fetched only with diagnostics on
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const el = $('netPing');
     let ms = null;
@@ -3502,6 +3506,7 @@
     b.addEventListener('click', () => setStreamInfo(b.dataset.info === 'on'));
   });
   setStreamInfo(streamInfoOn);
+  $('appVersion').textContent = APP_VERSION ? `Micro VMS ${APP_VERSION}` : 'Micro VMS';
 
   setInterval(() => {
     // One clock for all tiles (the shared time); tiles that differ keep their own.

@@ -291,6 +291,7 @@ test('network status sums stream bitrates and pings the camera', async () => {
   app.state.tiles[1].visible = true;
   app.state.tiles[1].pipeline = { bitrate: 1_500_000 };
   assert.equal(app.totalBitrate(), 4_000_000);
+  app.setStreamInfo(true);
   app.updateBandwidth();
   assert.match(app.element('netRate').textContent, /4\.0 Mbit\/s/);
 
@@ -389,6 +390,8 @@ test('startup wires every tile, the ping and the status refresh', async () => {
   assert.ok(app.element('video6').events.timeupdate);
   assert.ok(app.element('tileStream').events.change);
   assert.ok(app.element('btnExport').events.click);
+  app.setStreamInfo(true);
+  await new Promise((r) => setTimeout(r, 0));
   assert.match(app.element('netPing').textContent, /net\.ping/);
 });
 
@@ -1051,6 +1054,7 @@ test('the bandwidth adds up the per-track bitrates the stream library reports', 
   // media-stream-library: one value per track (video, audio).
   app.state.tiles[0].pipeline.bitrate = [2_000_000, 128_000];
   assert.equal(app.totalBitrate(), 2_128_000);
+  app.setStreamInfo(true);
   app.updateBandwidth();
   assert.match(app.element('netRate').textContent, /2\.1 Mbit\/s/);
 });
@@ -1716,9 +1720,9 @@ test('diagnostics show the camera load from stats.json under Device', async () =
   assert.equal(d.temp, 51.5);
   assert.equal(d.txRate, 2000000, '750 kB in 3 s = 2 Mbit/s');
 
-  assert.equal(app.element('deviceLoad').classList.contains('hidden'), true, 'only with diagnostics on');
+  assert.equal(app.element('diagDetails').classList.contains('hidden'), true, 'only with diagnostics on');
   app.setStreamInfo(true);
-  assert.equal(app.element('deviceLoad').classList.contains('hidden'), false);
+  assert.equal(app.element('diagDetails').classList.contains('hidden'), false);
   await app.updateDeviceLoad();
   assert.equal(app.element('deviceLoadData').classList.contains('hidden'), false);
   assert.match(app.element('devCpu').textContent, /load\.cpu.*24 %/);
@@ -1848,4 +1852,21 @@ test('zooming a tile in the archive keeps its position (no restart at the clip s
   app.element('tile0').events.dblclick({});
   assert.equal(tile.pipeline, pipeline, 'the zoomed tile never reconnects');
   assert.equal(tile.mode, 'playback');
+});
+
+test('connection figures are fetched only with diagnostics on; settings end with version and source link', async () => {
+  const app = await browser();
+  app.requests.length = 0;
+  for (const i of app.intervals.filter((x) => x.ms === 5000)) await i.fn();
+  assert.equal(app.requests.some((u) => u.pathname.endsWith('ping.txt')), false, 'no ping while off');
+  app.setStreamInfo(true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(app.requests.some((u) => u.pathname.endsWith('ping.txt')), 'ping once switched on');
+
+  const html = readFileSync(require.resolve('../app/html/index.html'), 'utf8');
+  const order = ['settings.storage', 'settings.device', 'id="btnHelp"', 'settings.streamInfo', 'settings.connection', 'load.title', 'class="about"'];
+  const positions = order.map((key) => html.indexOf(key));
+  assert.ok(positions.every((p) => p > 0));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'help, then diagnostics, then version');
+  assert.ok(html.includes('https://github.com/reschcloud/microvms-acap'));
 });
