@@ -1592,3 +1592,32 @@ test('an audio codec the browser cannot play turns audio off with a hint', async
   assert.equal(tile.audioFailed, true);
   assert.match(app.element('toast').textContent, /tile\.audio\.codec.*OPUS/);
 });
+
+test('on iPhone the G.711 sound ignores the silent switch and starts on a tap', async () => {
+  const app = await browser();
+  const started = [];
+  let resumed = 0;
+  app.win.navigator = { audioSession: { type: 'auto' } };
+  app.win.AudioContext = class {
+    constructor() { this.state = 'suspended'; this.currentTime = 0; this.sampleRate = 48000; this.destination = {}; }
+    resume() { resumed++; this.state = 'running'; return Promise.resolve(); }
+    createGain() { return { connect() {}, disconnect() {} }; }
+    createBuffer(ch, length, rate) {
+      if (rate < 22050) throw new Error('NotSupportedError');   // old Safari
+      const data = new Float32Array(length);
+      return { duration: length / rate, getChannelData: () => data };
+    }
+    createBufferSource() { return { connect() {}, start(at) { started.push({ at, buffer: this.buffer }); } }; }
+  };
+  const tile = app.state.tiles[0];
+  app.element('tileAudio').events.click();
+  assert.equal(app.win.navigator.audioSession.type, 'playback');
+  assert.equal(resumed, 1);
+  tile.pipeline.tap({ type: 5, sdp: { media: [{ type: 'audio', rtpmap: { payloadType: 8, encodingName: 'PCMA', clockrate: 8000 } }] } });
+  Object.assign(tile.video, { muted: false, paused: false, currentTime: 0, buffered: { length: 0 } });
+  tile.pipeline.tap({ type: 2, data: Uint8Array.from([0x80, 8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0xd5, 0x55]) });
+  assert.equal(started.length, 1);
+  assert.equal(started[0].buffer.duration, 2 / 8000);         // resampled to 48 kHz, same length
+  // A broken packet must not throw into the video stream.
+  tile.pipeline.tap({ type: 2, data: null });
+});

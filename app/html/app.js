@@ -1485,12 +1485,36 @@
   }
 
   let audioCtx = null;
-  /** Created and resumed from a user gesture; null without Web Audio. */
+  /**
+   * Created and resumed from a user gesture; null without Web Audio. On iPhone Web
+   * Audio follows the ring/silent switch unless the page's audio session is "playback"
+   * (the video element's own sound never did), and iOS only counts touchend/click
+   * as a gesture, so every later gesture resumes a context that is not running.
+   */
   function audioContext() {
     const Ctor = window.AudioContext || window.webkitAudioContext;
-    if (!audioCtx && Ctor) audioCtx = new Ctor();
-    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => { /* next gesture */ });
+    if (!audioCtx && Ctor) {
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older Safari */ }
+      audioCtx = new Ctor();
+    }
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => { /* next gesture */ });
     return audioCtx;
+  }
+
+  /** A G.711 buffer; Safari versions that refuse 8 kHz buffers get a resampled one. */
+  function pcmBuffer(ctx, payload, table, rate) {
+    try {
+      const buffer = ctx.createBuffer(1, payload.length, rate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < payload.length; i++) out[i] = table[payload[i]];
+      return buffer;
+    } catch (e) {
+      const factor = ctx.sampleRate / rate;
+      const buffer = ctx.createBuffer(1, Math.round(payload.length * factor), ctx.sampleRate);
+      const out = buffer.getChannelData(0);
+      for (let i = 0; i < out.length; i++) out[i] = table[payload[Math.min(payload.length - 1, Math.floor(i / factor))]];
+      return buffer;
+    }
   }
 
   const MSG_RTP = MSL?.MessageType?.RTP ?? 2;
@@ -1505,7 +1529,7 @@
     let payloadType = null;
     let rate = 8000;
     let next = 0;
-    return (msg) => {
+    const handle = (msg) => {
       if (gen !== tile.generation) return;
       if (msg.type === MSG_SDP) {
         const media = msg.sdp?.media?.find((m) => m.type === 'audio' && m.rtpmap);
@@ -1519,12 +1543,11 @@
       if (msg.type !== MSG_RTP || !table || (msg.data[1] & 0x7f) !== payloadType) return;
       const video = tile.video;
       const ctx = audioCtx;
-      if (video.muted || video.paused || !ctx || ctx.state !== 'running') { next = 0; return; }
+      if (video.muted || video.paused || !ctx) { next = 0; return; }
+      if (ctx.state !== 'running') { next = 0; return; }   // resumed by the next gesture
       const payload = rtpPayload(msg.data);
       if (!payload) return;
-      const buffer = ctx.createBuffer(1, payload.length, rate);
-      const out = buffer.getChannelData(0);
-      for (let i = 0; i < payload.length; i++) out[i] = table[payload[i]];
+      const buffer = pcmBuffer(ctx, payload, table, rate);
       if (!tile.g711) {
         tile.g711 = ctx.createGain();
         tile.g711.connect(ctx.destination);
@@ -1540,6 +1563,10 @@
       source.connect(tile.g711);
       source.start(next);
       next += buffer.duration;
+    };
+    // Runs inside the stream: an audio problem must never stop the picture.
+    return (msg) => {
+      try { handle(msg); } catch (err) { next = 0; console.warn('Micro VMS: G.711 audio', err); }
     };
   }
 
@@ -3158,6 +3185,12 @@
   }, 250);
 
   document.addEventListener?.('pointerdown', unlockAudio, { capture: true });
+  // iOS unlocks audio only on touchend/click/keydown, not on pointerdown.
+  const resumeAudio = () => {
+    unlockAudio();
+    if (audioCtx && audioCtx.state !== 'running') audioContext();
+  };
+  for (const type of ['touchend', 'click', 'keydown']) document.addEventListener?.(type, resumeAudio, { capture: true });
   document.addEventListener?.('visibilitychange', () => {
     if (document.visibilityState !== 'hidden') updatePing();
   });
