@@ -26,6 +26,24 @@ Offene Punkte vor der Umsetzung:
 - **UI:** Home-Button mit kleiner Auswahl (Dropdown oder Presets-Zeile),
   bestehende Bedienung darf nicht enger werden.
 
+## Kachelanzahl nach verfügbaren Kanälen (Idee, 2026-11-28)
+
+Stand: Die Auswahl zeigt immer Auto, 1, 2, 4 und 6. Bei einer Kamera mit zwei
+Kanälen bleiben in der 4er- und 6er-Ansicht Kacheln leer.
+
+Idee: nur die Stufen anbieten, die die Kanäle füllen können (2 Kanäle: Auto, 1,
+2; 3–4 Kanäle: bis 4; ab 5: alle).
+
+Offene Punkte vor der Umsetzung:
+
+- Bisher darf ein Kanal in mehreren Kacheln laufen (freie Kanalwahl, z. B. zwei
+  Ausschnitte oder Profile). Wer das nutzt, verliert mit der Begrenzung die
+  größeren Raster. Entweder bewusst so entscheiden oder die Begrenzung nur auf
+  Stufen über der Kanalzahl × 1 anwenden.
+- Eine gespeicherte Wahl (z. B. 6), die nicht mehr angeboten wird, auf die
+  größte erlaubte Stufe zurückfallen lassen.
+- Bei nur einem Kanal den ganzen Umschalter ausblenden.
+
 ## Audio in der Live-Ansicht (umgesetzt)
 
 Stand 2026-11-28: Pro Kachel ein Lautsprecher-Icon, mehrere Kacheln gleichzeitig
