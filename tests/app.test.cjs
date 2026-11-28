@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -1688,13 +1688,41 @@ test('the stream info overlay shows resolution, frame rate, codec, bitrate, prof
   tile.streamedProfile = 'Quality';
   tile.profile = 'auto';
   const lines = app.streamInfoLines(tile);
-  assert.equal(lines[0], '1920×1080 · 25 fps');
-  assert.equal(lines[1], 'H.264 High 4.1 · 3.2 Mbit/s');
-  assert.match(lines[2], /info\.profile\.auto.*Quality/);
-  assert.equal(lines[3], 'info.audio.off');
+  assert.equal(lines.length, 6, 'every value on its own line');
+  assert.equal(lines[0], '1920×1080');
+  assert.equal(lines[1], '25 fps');
+  assert.equal(lines[2], 'H.264 High 4.1');
+  assert.equal(lines[3], '3.2 Mbit/s');
+  assert.match(lines[4], /info\.profile\.auto.*Quality/);
+  assert.equal(lines[5], 'info.audio.off');
 
   app.setStreamInfo(true);
   assert.equal(app.local.get('minivms.streamInfo'), '1');
   assert.equal(app.element('streamInfo').classList.contains('hidden'), false);
-  assert.equal(app.element('streamInfo').textContent.split('\n')[0], '1920×1080 · 25 fps');
+  assert.equal(app.element('streamInfo').textContent.split('\n')[0], '1920×1080');
+});
+
+test('diagnostics show the camera load from stats.json under Device', async () => {
+  const app = await browser();
+  let sample = { t: 1000, cpu: 235, cores: 2, load1: 0.42, memTotal: 1000000, memAvailable: 400000, temp: 51500, rx: 0, tx: 1000000 };
+  app.route((url) => (url.pathname.endsWith('/stats.json') ? JSON.stringify(sample) : undefined));
+  const d = app.deviceLoad(sample, { t: 700, tx: 250000 });
+  assert.equal(d.cpu, 23.5);
+  assert.equal(d.mem, 60);
+  assert.equal(d.temp, 51.5);
+  assert.equal(d.txRate, 2000000, '750 kB in 3 s = 2 Mbit/s');
+
+  assert.equal(app.element('deviceLoad').classList.contains('hidden'), true, 'only with diagnostics on');
+  app.setStreamInfo(true);
+  assert.equal(app.element('deviceLoad').classList.contains('hidden'), false);
+  await app.updateDeviceLoad();
+  assert.equal(app.element('deviceLoadData').classList.contains('hidden'), false);
+  assert.match(app.element('devCpu').textContent, /load\.cpu.*24 %/);
+  assert.equal(app.element('devTemp').textContent, '52 °C');
+  assert.match(app.element('devLoadAvg').textContent, /0\.42.*"cores":2/);
+
+  app.route((url) => (url.pathname.endsWith('/stats.json') ? { ok: false } : undefined));
+  await app.updateDeviceLoad();
+  assert.equal(app.element('deviceLoadMissing').classList.contains('hidden'), false, 'no file: a short note');
+  assert.equal(app.element('deviceLoadData').classList.contains('hidden'), true);
 });

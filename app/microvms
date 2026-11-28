@@ -1,9 +1,79 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # Micro VMS – die eigentliche Logik läuft komplett im Browser (html/).
-# Dieser Prozess hält die App nur im Status "Running", damit die
-# Kamera-Oberfläche den "Öffnen"-Button anzeigt. Kein CPU-Verbrauch.
+# Dieser Prozess hält die App im Status "Running", damit die Kamera-Oberfläche
+# den "Öffnen"-Button anzeigt, und veröffentlicht alle 3 s die Auslastung der
+# Kamera für die Diagnose-Ansicht: CPU, Speicher, Load, Temperatur und
+# Netzwerkzähler aus /proc und /sys. Die Datei liegt im RAM (/tmp), damit der
+# Flash-Speicher nicht beschrieben wird; html/stats.json verweist darauf.
+STATS_DIR=/tmp/microvms
+STATS="$STATS_DIR/stats.json"
+INTERVAL=3
+
 logger -t "microvms[$$]" -p INFO "Micro VMS gestartet, UI unter /local/microvms/index.html"
+mkdir -p "$STATS_DIR" 2>/dev/null
+chmod 755 "$STATS_DIR" 2>/dev/null
+
+cores=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+[ -n "$cores" ] && [ "$cores" -gt 0 ] || cores=1
+prev_total=0
+prev_idle=0
+
 while true; do
-    sleep 3600
+    # CPU in Promille seit dem letzten Durchlauf
+    read -r _ user nice system idle iowait irq softirq steal _rest < /proc/stat
+    idle_all=$((idle + ${iowait:-0}))
+    total=$((user + nice + system + idle_all + ${irq:-0} + ${softirq:-0} + ${steal:-0}))
+    cpu=null
+    if [ "$prev_total" -gt 0 ] && [ "$total" -gt "$prev_total" ]; then
+        dt=$((total - prev_total))
+        cpu=$(( (dt - (idle_all - prev_idle)) * 1000 / dt ))
+    fi
+    prev_total=$total
+    prev_idle=$idle_all
+
+    mem_total=0
+    mem_avail=0
+    while read -r key value _; do
+        case "$key" in
+            MemTotal:) mem_total=$value ;;
+            MemAvailable:) mem_avail=$value ;;
+        esac
+    done < /proc/meminfo
+
+    read -r load1 _ < /proc/loadavg
+
+    temp=null
+    for zone in /sys/class/thermal/thermal_zone*/temp; do
+        if [ -r "$zone" ] && read -r millideg < "$zone" && [ -n "$millideg" ]; then
+            temp=$millideg
+            break
+        fi
+    done
+
+    rx=0
+    tx=0
+    while IFS= read -r line; do
+        case "$line" in
+            *:*)
+                name=${line%%:*}
+                name=${name##* }
+                [ "$name" = lo ] && continue
+                # shellcheck disable=SC2086
+                set -- ${line#*:}
+                rx=$((rx + $1))
+                tx=$((tx + $9))
+                ;;
+        esac
+    done < /proc/net/dev
+
+    # Uptime in Hundertstelsekunden als Zeitbasis für Raten
+    read -r up _ < /proc/uptime
+    cs=${up%.*}${up#*.}
+
+    printf '{"t":%s,"cpu":%s,"cores":%s,"load1":%s,"memTotal":%s,"memAvailable":%s,"temp":%s,"rx":%s,"tx":%s}\n' \
+        "$cs" "$cpu" "$cores" "$load1" "$mem_total" "$mem_avail" "$temp" "$rx" "$tx" > "$STATS.tmp" \
+        && chmod 644 "$STATS.tmp" 2>/dev/null; mv -f "$STATS.tmp" "$STATS" 2>/dev/null
+
+    sleep "$INTERVAL"
 done

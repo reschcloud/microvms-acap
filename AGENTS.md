@@ -11,7 +11,7 @@
 
 ## Runtime wiring
 
-- `app/microvms` only keeps ACAP in the Running state so the camera shows **Open**. `app/html/index.html` loads classic scripts directly: `i18n.js`, the vendored media-stream library, and `mkvconcat.js` provide globals before `app.js` starts; `ptz.js` consumes `window.MicroVms` and subscribes synchronously to `microvms:mode` and `microvms:channel`. Keep both DE and EN dictionaries in sync when adding UI text. The legacy `minivms.*` storage keys are intentional so same-origin preferences survive the rename.
+- `app/microvms` keeps ACAP in the Running state so the camera shows **Open**, and writes the camera load to `/tmp/microvms/stats.json` every 3 s (RAM only; `app/html/stats.json` is a symlink to it, read by the Diagnostics view). Keep it POSIX sh with builtins only. `app/html/index.html` loads classic scripts directly: `i18n.js`, the vendored media-stream library, and `mkvconcat.js` provide globals before `app.js` starts; `ptz.js` consumes `window.MicroVms` and subscribes synchronously to `microvms:mode` and `microvms:channel`. Keep both DE and EN dictionaries in sync when adding UI text. The legacy `minivms.*` storage keys are intentional so same-origin preferences survive the rename.
 - Channel handling: VAPIX `camera=N` is 1-based, while `Image.I#` is 0-based. Numbered recording sources are mapped only with evidence (`0` vs. the physical channel count). The gray timeline track allows explicit playback/export of one ambiguous recording by ID without assigning it to a channel; `Quad` is not a numbered channel.
 
 ## UI conventions

@@ -2679,11 +2679,14 @@
   function streamInfoLines(tile) {
     const video = tile.video;
     const info = tile.streamInfo;
-    const lines = [];
     const fps = info && info.videoTrack >= 0 ? trackValue(tile.pipeline?.framerate, info.videoTrack) : 0;
-    const size = video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '';
-    lines.push([size, fps > 0 ? `${Math.round(fps)} fps` : ''].filter(Boolean).join(' · ') || '–');
-    lines.push([info?.videoCodec, formatBitrate(pipelineBitrate(tile.pipeline))].filter(Boolean).join(' · ') || '–');
+    const lines = [
+      video.videoWidth && video.videoHeight ? `${video.videoWidth}×${video.videoHeight}` : '',
+      fps > 0 ? `${Math.round(fps)} fps` : '',
+      info?.videoCodec || '',
+      formatBitrate(pipelineBitrate(tile.pipeline)),
+    ].filter(Boolean);
+    if (!lines.length) lines.push('–');
     if (tile.mode === 'live') {
       const name = tile.streamedProfile || t('info.profile.default');
       lines.push(t(tile.profile && tile.profile !== 'auto' ? 'info.profile' : 'info.profile.auto', { name }));
@@ -2702,6 +2705,7 @@
       el.classList.toggle('hidden', !show);
       if (show) el.textContent = streamInfoLines(tile).join('\n');
     }
+    $('deviceLoad')?.classList.toggle('hidden', !streamInfoOn);
   }
 
   function setStreamInfo(on) {
@@ -2711,6 +2715,67 @@
       b.setAttribute('aria-pressed', String((b.dataset.info === 'on') === on));
     });
     updateStreamInfo();
+    if (on) updateDeviceLoad();
+  }
+
+  // ---- Camera load (diagnostics) ---------------------------------------------
+  // The app's own process on the camera writes /proc figures to stats.json every
+  // few seconds (see app/microvms); no VAPIX API reports CPU or memory.
+
+  const LOAD_STALE = 15000;
+  let loadPrev = null;          // previous stats sample, for rates
+  let loadSeen = { t: null, at: 0 };
+
+  /** Percentages and rates from two consecutive samples of stats.json. */
+  function deviceLoad(sample, prev) {
+    const num = (v) => (Number.isFinite(Number(v)) && v !== null ? Number(v) : null);
+    const cpu = num(sample.cpu);
+    const total = num(sample.memTotal);
+    const avail = num(sample.memAvailable);
+    const temp = num(sample.temp);
+    let txRate = null;
+    if (prev && num(sample.t) > num(prev.t) && num(sample.tx) >= num(prev.tx)) {
+      txRate = ((sample.tx - prev.tx) * 8) / ((sample.t - prev.t) / 100);
+    }
+    return {
+      cpu: cpu == null ? null : cpu / 10,
+      mem: total > 0 && avail != null ? (100 * (total - avail)) / total : null,
+      load: num(sample.load1),
+      cores: num(sample.cores) || 1,
+      temp: temp == null ? null : (temp > 1000 ? temp / 1000 : temp),
+      txRate,
+    };
+  }
+
+  async function updateDeviceLoad() {
+    if (!streamInfoOn) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    let sample = null;
+    try {
+      const res = await fetch(`stats.json?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+      if (res.ok) sample = await res.json();
+    } catch (e) { /* no data from the camera */ }
+    if (sample?.t == null) sample = null;
+    const now = Date.now();
+    if (sample && sample.t !== loadSeen.t) loadSeen = { t: sample.t, at: now };
+    const fresh = sample && now - loadSeen.at < LOAD_STALE;
+    const load = fresh ? deviceLoad(sample, loadPrev) : null;
+    if (fresh) loadPrev = sample;
+    renderDeviceLoad(load, now);
+  }
+
+  function renderDeviceLoad(load, now = Date.now()) {
+    $('deviceLoadMissing')?.classList.toggle('hidden', Boolean(load));
+    $('deviceLoadData')?.classList.toggle('hidden', !load);
+    recordNet('cpu', load?.cpu ?? null, now);
+    recordNet('mem', load?.mem ?? null, now);
+    if (!load) return;
+    const pct = (v) => (v == null ? '–' : `${Math.round(v)} %`);
+    $('devCpu').textContent = t('load.cpu', { value: pct(load.cpu) });
+    $('devMem').textContent = t('load.mem', { value: pct(load.mem) });
+    $('devLoadAvg').textContent = load.load == null ? '–' : t('load.avg', { load: load.load.toFixed(2), cores: load.cores });
+    $('devTemp').textContent = load.temp == null ? '–' : `${Math.round(load.temp)} °C`;
+    $('devTx').textContent = formatBitrate(load.txRate) || '–';
   }
 
   function updateBandwidth() {
@@ -2739,7 +2804,7 @@
    * settings sheet. A failed ping is stored as null and leaves a gap.
    */
   const NET_WINDOW = 3 * MIN;
-  const netHistory = { ping: [], rate: [] };
+  const netHistory = { ping: [], rate: [], cpu: [], mem: [] };
 
   function recordNet(kind, value, now = Date.now()) {
     const list = netHistory[kind];
@@ -2770,7 +2835,12 @@
     return { line, area };
   }
 
-  const NET_GRAPH = { ping: { id: 'netPingGraph', floor: 20 }, rate: { id: 'netRateGraph', floor: 1e6 } };
+  const NET_GRAPH = {
+    ping: { id: 'netPingGraph', floor: 20 },
+    rate: { id: 'netRateGraph', floor: 1e6 },
+    cpu: { id: 'devCpuGraph', floor: 100 },     // percent: a fixed 0-100 scale
+    mem: { id: 'devMemGraph', floor: 100 },
+  };
   function renderNetGraph(kind, now = Date.now()) {
     const svg = $(NET_GRAPH[kind].id);
     if (!svg?.querySelector) return;
@@ -3341,6 +3411,7 @@
     if (document.visibilityState !== 'hidden') updatePing();
   });
   setInterval(updateBandwidth, 1000);
+  setInterval(updateDeviceLoad, 3000);
   setInterval(updatePing, 5000);
   for (const tile of state.tiles) wireTile(tile);
   updateAllTileUi();

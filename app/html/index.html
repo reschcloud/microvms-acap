@@ -457,7 +457,7 @@
         </div>
       </section>
       <section class="setting">
-        <div class="setting-title" data-i18n="settings.streamInfo">Stream-Infos im Bild</div>
+        <div class="setting-title"><span data-i18n="settings.streamInfo">Diagnose</span> <span class="muted" data-i18n="info.hint">Stream-Werte im Bild, Auslastung unter Gerät</span></div>
         <div id="streamInfoSeg" class="segmented wide" role="group">
           <button type="button" data-info="off" aria-pressed="true" data-i18n="info.off">Aus</button>
           <button type="button" data-info="on" aria-pressed="false" data-i18n="info.on">An</button>
@@ -494,6 +494,27 @@
         <div class="setting-title" data-i18n="settings.device">Gerät</div>
         <span id="deviceName" hidden></span>
         <dl id="deviceInfo" class="device-info"></dl>
+        <div id="deviceLoad" class="device-load hidden">
+          <div class="setting-title"><span data-i18n="load.title">Auslastung</span> <span class="muted" data-i18n="net.window">letzte 3 Minuten</span></div>
+          <p id="deviceLoadMissing" class="muted" data-i18n="load.missing">Die Kamera liefert keine Lastwerte.</p>
+          <div id="deviceLoadData" class="hidden">
+            <div class="net-graphs">
+              <div class="net-graph">
+                <span id="devCpu">CPU –</span>
+                <svg id="devCpuGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+              </div>
+              <div class="net-graph">
+                <span id="devMem">RAM –</span>
+                <svg id="devMemGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+              </div>
+            </div>
+            <dl class="device-info">
+              <dt data-i18n="load.avgLabel">Load (1 min)</dt><dd id="devLoadAvg">–</dd>
+              <dt data-i18n="load.temp">Temperatur</dt><dd id="devTemp">–</dd>
+              <dt data-i18n="load.tx">Netz ausgehend</dt><dd id="devTx">–</dd>
+            </dl>
+          </div>
+        </div>
       </section>
       <button id="btnHelp" class="row-button" type="button" aria-haspopup="dialog">
         <svg class="icon"><use href="#ic-help"/></svg><span data-i18n="help.title">Tastatur und Bedienung</span>

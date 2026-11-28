@@ -28,3 +28,12 @@ The future part of the timeline was only slightly darker and easy to miss.
   tile: resolution and measured frame rate, codec with H.264 profile/level from
   the SDP and bitrate, the stream profile in use (or "recording"), and the audio
   format. A tap after the RTSP session now runs on every stream to read the SDP.
+- The overlay option is called "Diagnostics" and puts every value on its own
+  line. With it on, the settings sheet also shows the camera load under Device.
+  No VAPIX API reports CPU or memory, so the app's own process (`app/microvms`)
+  reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, the first thermal zone
+  and `/proc/net/dev` every 3 s and writes `/tmp/microvms/stats.json` (RAM, no
+  flash wear). `html/stats.json` is a symlink to it. The page polls it every 3 s
+  while diagnostics are on; a missing or stale file (older than 15 s) shows a
+  short note instead. Whether the camera's web server follows the symlink into
+  /tmp still has to be confirmed on a device.
