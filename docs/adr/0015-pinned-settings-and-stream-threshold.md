@@ -61,3 +61,8 @@ The future part of the timeline was only slightly darker and easy to miss.
   request falls back once to the camera default. Without a resolution list the
   stream-count rule above still applies. Playback is unaffected (recordings are
   not transcoded).
+- (after 0.5.8) Double-click zoom no longer moves the channel into the first
+  slot. The zoomed tile fills the grid with its running stream (no reconnect,
+  no jump back to the clip start in the archive); the other tiles stop and
+  rejoin the shared time when the zoom ends. Layout and channel assignment are
+  unchanged by a zoom; choosing a layout ends it.

@@ -56,7 +56,7 @@
     scrubTime: null,             // playhead position while it is dragged
     selectMode: false,           // export mode: dragging the timeline selects a range
     theater: false,
-    zoomReturn: null,            // saved multi-view state while a tile is zoomed to 1-up
+    zoomTile: null,              // id of the tile that fills the grid (double click), or null
     viewStart: 0,
     viewEnd: 0,
     selStart: null,
@@ -123,7 +123,8 @@
    * so only that one streams there (data, battery, camera connections).
    */
   const visibleTiles = () => state.tiles.filter((tile) => tile.visible && tile.channel != null
-    && (!onPhone() || tile.id === state.active));
+    && (!onPhone() || tile.id === state.active)
+    && (state.zoomTile == null || tile.id === state.zoomTile));
   const tileId = (tile, name) => (tile.id === 0 ? name : name + (tile.id + 1));
 
   for (let i = 0; i < 6; i++) state.tiles.push(createTile(i, i === 0 ? 1 : null));
@@ -290,7 +291,9 @@
   function applyLayout() {
     const size = resolvedLayout();
     state.layoutSize = size;
-    $('videoGrid').className = `video-grid layout-${size}`;
+    if (state.zoomTile != null && (state.zoomTile >= size || onPhone())) state.zoomTile = null;
+    const zoomed = state.zoomTile != null;
+    $('videoGrid').className = zoomed ? 'video-grid layout-1 zoomed' : `video-grid layout-${size}`;
 
     for (const tile of state.tiles) {
       const visible = tile.id < size;
@@ -300,6 +303,7 @@
       }
       tile.visible = visible;
       tile.el.classList.toggle('hidden', !visible);
+      tile.el.classList.toggle('zoom-hidden', zoomed && tile.id !== state.zoomTile);
       if (!visible) continue;
       if (!tile.channelTouched) {
         const next = state.channels[tile.id] ? state.channels[tile.id].camera : null;
@@ -577,58 +581,33 @@
     picker.classList.remove('hidden');
   }
 
-  function saveChannels() {
-    return state.tiles.map((tile) => tile.channel);
-  }
-
+  /**
+   * Double click: one tile fills the grid and back. The zoomed tile keeps its stream
+   * (no reload, no jump); the other tiles only stop and rejoin the shared time when
+   * the zoom ends. The layout and channel assignment stay untouched.
+   */
   function toggleTileZoom(tile) {
-    if (!tile || tile.channel == null) return;
-    if (state.zoomReturn) {
-      const saved = state.zoomReturn;
-      state.zoomReturn = null;
-      const shared = sharedTime(activeTile());
-      saved.channels.forEach((channel, index) => {
-        const target = state.tiles[index];
-        if (!target) return;
-        if (target.channel !== channel) clearTileVideo(target);
-        target.channel = channel;
-        target.channelTouched = true;
-        loadTilePreferences(target);
-      });
-      state.layout = saved.layout;
-      state.active = saved.active;
+    if (!tile || tile.channel == null || onPhone()) return;
+    if (state.zoomTile != null) {
+      const zoomed = state.tiles[state.zoomTile] || tile;
+      const shared = sharedTime(zoomed);
+      state.zoomTile = null;
       applyLayout();
-      const target = state.tiles[saved.active] || state.tiles[0];
-      if (target?.visible) setActiveTile(target);
-      restoreSharedTime(shared);
+      setActiveTile(zoomed);
+      for (const other of visibleTiles()) if (other !== zoomed) restoreTile(other, shared);
+      refreshRecordings();
       return;
     }
     if (state.layoutSize <= 1) return;
-
-    const shared = sharedTime(tile);
-    const manual = tile.manualRecording;
-    state.zoomReturn = {
-      layout: state.layout,
-      active: tile.id,
-      channels: saveChannels(),
-    };
-    const first = state.tiles[0];
-    const replaced = first !== tile || first.channel !== tile.channel;
-    state.layout = '1';
-    if (replaced) clearTileVideo(first);
-    first.channel = tile.channel;
-    first.channelTouched = true;
-    first.manualRecording = manual;
-    loadTilePreferences(first);
-    state.active = 0;
+    setActiveTile(tile);
+    state.zoomTile = tile.id;
+    for (const other of state.tiles) {
+      if (other === tile) continue;
+      other.intent?.abort();
+      stopPipeline(other);
+    }
     applyLayout();
-    setActiveTile(first);
-    if (!replaced) return;
-    if (shared.live) goLive(true, first);
-    else if (shared.paused) {
-      holdAt(first, shared.time, '', { checkFootage: false });
-      verifyPausedFootage(first, shared.time);
-    } else playAt(shared.time, { tile: first, reuseManual: true, clearOldStream: true });
+    refreshRecordings();
   }
 
   function wireTile(tile) {
@@ -3217,8 +3196,8 @@
 
   function setLayout(value) {
     // The current layout again: nothing to do (no reconnect, no lost pause).
-    if (String(value) === String(state.layout) && !state.zoomReturn) return;
-    state.zoomReturn = null;
+    if (String(value) === String(state.layout) && state.zoomTile == null) return;
+    state.zoomTile = null;
     const shared = sharedTime(activeTile());
     state.layout = value;
     store.set('layout', state.layout);

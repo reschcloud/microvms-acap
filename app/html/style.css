@@ -257,6 +257,7 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
 .video-grid.layout-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: 1fr; }
 .video-grid.layout-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
 .video-grid.layout-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+.video-grid.zoomed .video-wrap.zoom-hidden { display: none; }
 
 /* ---------------------------------------------------------------- Tiles */
 

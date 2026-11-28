@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
@@ -490,19 +490,23 @@ test('double-clicking a tile zooms to 1-up and back to the saved multi-view', as
   app.applyLayout();
   assert.equal(app.state.layoutSize, 2);
 
+  app.goLiveAll();
+  const zoomedPipeline = app.state.tiles[1].pipeline;
   app.element('tile1').events.dblclick({});
-  assert.equal(app.state.layoutSize, 1);
-  assert.equal(app.state.tiles[0].channel, 2);
-  assert.equal(app.state.tiles[1].visible, false);
-  assert.equal(app.state.active, 0);
-  assert.ok(app.state.zoomReturn);
+  assert.equal(app.state.zoomTile, 1);
+  assert.equal(app.state.tiles[1].pipeline, zoomedPipeline, 'the zoomed tile keeps its stream');
+  assert.equal(app.state.tiles[0].pipeline, null, 'the hidden tile stops');
+  assert.equal(app.element('tile0').classList.contains('zoom-hidden'), true);
+  assert.equal(app.state.active, 1);
 
-  app.element('tile0').events.dblclick({});
+  app.element('tile1').events.dblclick({});
+  assert.equal(app.state.zoomTile, null);
   assert.equal(app.state.layoutSize, 2);
   assert.equal(app.state.tiles[0].channel, 1);
   assert.equal(app.state.tiles[1].channel, 2);
+  assert.equal(app.state.tiles[1].pipeline, zoomedPipeline, 'still no reload on the way back');
+  assert.ok(app.state.tiles[0].pipeline, 'the other tile joins again');
   assert.equal(app.state.active, 1);
-  assert.equal(app.state.zoomReturn, null);
 });
 
 test('the centered channel button keeps its position while pressed', () => {
@@ -1085,10 +1089,9 @@ test('zooming a paused tile keeps it paused', async () => {
   app.setLayout('2');
   app.element('btnPause').events.click();
   app.element('tile1').events.dblclick({});
-  assert.equal(app.state.tiles[0].channel, 2);
-  assert.equal(app.state.tiles[0].mode, 'paused');
-  assert.equal(app.state.tiles[0].pipeline, null);
-  app.element('tile0').events.dblclick({});
+  assert.equal(app.state.tiles[1].mode, 'paused');
+  assert.equal(app.state.tiles[1].pipeline, null);
+  app.element('tile1').events.dblclick({});
   assert.equal(app.state.tiles[0].channel, 1);
   assert.ok(app.state.tiles.slice(0, 2).every((tile) => tile.mode === 'paused' && tile.pipeline == null));
 });
@@ -1826,4 +1829,23 @@ test('automatic stream size: a sparse ladder of camera resolutions, chosen by ti
   app.followTileSizes(4000);
   app.followTileSizes(6100);
   assert.equal(tile.pipeline, big);
+});
+
+
+test('zooming a tile in the archive keeps its position (no restart at the clip start)', async () => {
+  const app = await browser();
+  app.state.layout = '2';
+  app.applyLayout();
+  Object.assign(app.state.tiles[1], { channel: 1, channelTouched: true });   // same channel twice
+  const start = fixtureTime;
+  app.route(() => recordings(1, recording('clip', start, start + 60000)));
+  await app.playAt(start + 30000, { tile: app.state.tiles[0] });
+  const tile = app.state.tiles[0];
+  const pipeline = tile.pipeline;
+  assert.equal(tile.mode, 'playback');
+  app.element('tile0').events.dblclick({});
+  assert.equal(app.state.zoomTile, 0);
+  app.element('tile0').events.dblclick({});
+  assert.equal(tile.pipeline, pipeline, 'the zoomed tile never reconnects');
+  assert.equal(tile.mode, 'playback');
 });
