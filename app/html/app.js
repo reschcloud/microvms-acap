@@ -2078,7 +2078,9 @@
   }
 
   const COMPACT_LANE = 20;
-  const laneHeight = () => (timelineCompact() ? COMPACT_LANE : LANE_HEIGHT);
+  // Fullscreen keeps the slim lane in live and archive: the timeline does not grow.
+  const laneHeight = () => (timelineCompact() || state.theater ? COMPACT_LANE : LANE_HEIGHT);
+  const BAR_HEIGHT = 10;            // recordings: the same height in every mode
   const laneGeometry = (index) => ({ y: LANE_TOP + index * laneHeight(), height: laneHeight() });
   const timelineHeight = (lanes = timelineLanes()) => LANE_TOP + Math.max(1, lanes.length) * laneHeight();
 
@@ -2314,12 +2316,14 @@
       ctx.beginPath(); ctx.moveTo(x, LANE_TOP - 6); ctx.lineTo(x, H); ctx.stroke();
       ctx.fillStyle = COLORS.text;
       const hour = fmtTime(tick, step < MIN * 1.5);
-      ctx.fillText(isMidnight ? fmtDate(tick) : changesOffset ? `${hour} ${fmtOffset(tick)}` : hour, x + 4, 4);
+      const label = isMidnight ? fmtDate(tick) : changesOffset ? `${hour} ${fmtOffset(tick)}` : hour;
+      // A label that would run past the right edge is left out, not cut off.
+      if (x + 4 + (ctx.measureText(label)?.width || 0) > W - EDGE_GAP) continue;
+      ctx.fillText(label, x + 4, 4);
     }
     ctx.lineWidth = 1;
 
     const laneH = laneHeight();
-    const inset = laneH > 24 ? 6 : 4;
     lanes.forEach((lane, index) => {
       const y = LANE_TOP + index * laneH;
       ctx.strokeStyle = COLORS.line;
@@ -2331,8 +2335,8 @@
       // A recording is a bar with half circles centered on its start and its end: the
       // edges of a recording are fuzzy (Zipstream GOPs, pre/post buffers), the exact
       // times sit in the middle of the round caps.
-      const barTop = y + inset;
-      const barH = laneH - 2 * inset - 2;
+      const barH = BAR_HEIGHT;
+      const barTop = y + (laneH - 2 - barH) / 2;
       const radius = barH / 2;
       const cap = (x, from, to) => {
         if (x < -radius || x > W + radius) return;
@@ -3253,13 +3257,6 @@
     return { offset, uncertainty, off: Math.abs(offset) - uncertainty > CLOCK_TOLERANCE };
   }
 
-  /** 1234 -> "1,2" (German) or "1.2"; signed: "+1,2" / "−1,2". */
-  function fmtSeconds(ms, signed = false) {
-    const text = (Math.abs(ms) / 1000).toFixed(1);
-    const local = window.I18N.lang === 'de' ? text.replace('.', ',') : text;
-    return signed ? `${ms < 0 ? '−' : '+'}${local}` : local;
-  }
-
   async function checkClock() {
     const sentAt = Date.now();
     const camera = await cameraNow();
@@ -3267,11 +3264,11 @@
     if (camera == null) return;
     const result = clockOffset(camera, sentAt, receivedAt);
     const seconds = Math.round(Math.abs(result.offset) / 1000);
-    // The settings show the measured deviation with its uncertainty, also when in sync.
-    const deviation = t('clock.deviation', { s: fmtSeconds(result.offset, true), u: fmtSeconds(result.uncertainty) });
+    // Whole seconds only: the camera reports whole seconds, a decimal would claim more
+    // precision than the measurement has.
     state.device.clock = result.off
-      ? `${t(result.offset > 0 ? 'clock.ahead' : 'clock.behind', { s: seconds })} (${deviation})`
-      : t('clock.ok', { d: deviation });
+      ? t(result.offset > 0 ? 'clock.ahead' : 'clock.behind', { s: seconds })
+      : t('clock.ok');
     state.device.clockOff = result.off;
     renderDeviceInfo();
     if (result.off && !clockWarned) {

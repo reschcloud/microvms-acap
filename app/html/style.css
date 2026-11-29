@@ -558,7 +558,8 @@ body.theater .shared-clock { display: none; }
 body.timeline-compact .tl-toolbar,
 body.timeline-compact .tl-labels,
 body.timeline-compact .selection-bar { display: none !important; }
-body.timeline-compact .timeline-panel { padding: 6px 12px 8px; }
+/* A timeline standing alone (slim live strip, fullscreen) needs no frame around it. */
+body.timeline-compact .timeline-panel, body.theater .timeline-panel { padding: 0; background: transparent; }
 body.timeline-compact .tl-body { margin-top: 0; }
 body.timeline-compact .tl-status { display: none; }
 .tl-labels { flex: 0 0 150px; display: flex; flex-direction: column; min-width: 0; }
@@ -776,19 +777,17 @@ body.theater .topbar,
 body.theater .inspector { display: none !important; }
 body.theater { overflow: hidden; }
 body.theater .layout { display: block; height: 100vh; padding: 0; }
-body.theater .viewer { height: 100vh; }
+/* The picture and its tabs end above the timeline (16 px margin + 48 px canvas + 8 px gap);
+   the fullscreen timeline keeps its slim height in live and archive. */
+body.theater .viewer { height: 100vh; padding-bottom: 72px; }
 body.theater .video-grid { height: 100%; gap: 2px; }
 body.theater .video-wrap, body.theater .video-wrap video { border-radius: 0; }
 body.theater .timeline-panel {
   position: fixed;
-  z-index: 50;
+  z-index: 56;                /* its hover tooltip stays above the transport bar */
   left: 16px;
   right: 16px;
   bottom: 16px;
-  padding: 8px 12px;
-  background: rgba(0, 0, 0, .6);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
 }
 body.theater .tl-toolbar,
 body.theater .tl-labels,
@@ -799,22 +798,16 @@ body.theater .controls {
   position: fixed;
   z-index: 55;
   left: 50%;
-  bottom: 104px;
+  bottom: 124px;
   transform: translateX(-50%);
   display: flex;
   padding: 6px 12px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, .6);
-  color: #fff;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--popover);      /* the fullscreen follows the theme like the rest */
+  color: var(--text);
+  box-shadow: var(--shadow);
   transition: opacity var(--dur) var(--ease);
 }
-body.theater .round.main { background: #fff; color: #000; }
-body.theater .pill { background: rgba(255, 255, 255, .14); color: #fff; }
-body.theater .segmented { background: rgba(255, 255, 255, .14); }
-body.theater .segmented button { color: rgba(255, 255, 255, .7); }
-body.theater .segmented button.active { background: rgba(255, 255, 255, .9); color: #000; }
 body.theater.theater-idle .controls,
 body.theater.theater-idle .theater-exit { opacity: 0; pointer-events: none; }
 /* Visible way out: phones have no Esc and iPhone Safari no fullscreen API. */
@@ -825,10 +818,9 @@ body.theater .theater-exit {
   top: calc(12px + env(safe-area-inset-top));
   right: calc(12px + env(safe-area-inset-right));
   display: inline-flex;
-  background: rgba(0, 0, 0, .6);
-  color: #fff;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  background: var(--popover);
+  color: var(--text);
+  box-shadow: var(--shadow);
   transition: opacity var(--dur) var(--ease);
 }
 body.theater #sourceChoices,
@@ -897,6 +889,7 @@ body.theater #manualSourceInfo { display: none !important; }
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
   }
   body.theater .timeline-panel { left: 8px; right: 8px; bottom: calc(76px + env(safe-area-inset-bottom)); }
+  body.theater .viewer { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
   .controls-side.end { flex: none; }
   .transport, .transport-half { display: flex; gap: 2px; }
   .round { width: 44px; height: 44px; }

@@ -1931,7 +1931,6 @@ test('the computer clock is compared with the camera and a real deviation warns'
   await app.checkClock();
   assert.match(app.element('toast').textContent, /clock\.warnAhead.*"s":2[01]/);
   assert.match(app.state.device.clock, /clock\.ahead/);
-  assert.match(app.state.device.clock, /clock\.deviation/, 'the measured deviation is shown');
 });
 
 test('the sound button shows only where the camera has audio', async () => {
