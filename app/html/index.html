@@ -41,6 +41,7 @@
     <symbol id="ic-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></symbol>
     <symbol id="ic-speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-speaker-off" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ic-ptz" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2l3 3.5H9zM12 22l-3-3.5h6zM2 12l3.5-3v6zM22 12l-3.5 3V9z"/></symbol>
     <symbol id="ic-chevron-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-chevron-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -67,7 +68,7 @@
       <button id="btnTheater" class="icon-button" type="button" aria-pressed="false" data-i18n-title="theater.toggle">
         <svg class="icon"><use href="#ic-expand"/></svg>
       </button>
-      <button id="btnInspector" class="icon-button" type="button" aria-expanded="false" data-i18n-title="inspector.title">
+      <button id="btnInspector" class="icon-button" type="button" aria-expanded="false" data-i18n-title="inspector.show">
         <svg class="icon"><use href="#ic-sliders"/></svg>
       </button>
     </div>
@@ -87,8 +88,11 @@
             <button id="tileSnapshot" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -124,8 +128,11 @@
             <button id="tileSnapshot2" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio2" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio2" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon2" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz2" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions2" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -161,8 +168,11 @@
             <button id="tileSnapshot3" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio3" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio3" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon3" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz3" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions3" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -198,8 +208,11 @@
             <button id="tileSnapshot4" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio4" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio4" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon4" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz4" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions4" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -235,8 +248,11 @@
             <button id="tileSnapshot5" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio5" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio5" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon5" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz5" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions5" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -272,8 +288,11 @@
             <button id="tileSnapshot6" class="tile-icon" type="button" data-i18n-title="ctl.snapshot.title" disabled>
               <svg class="icon"><use href="#ic-camera"/></svg>
             </button>
-            <button id="tileAudio6" class="tile-icon" type="button" aria-pressed="false" data-i18n-title="tile.audio.off">
+            <button id="tileAudio6" class="tile-icon hidden" type="button" aria-pressed="false" data-i18n-title="tile.audio.turnOn">
               <svg class="icon"><use id="tileAudioIcon6" href="#ic-speaker-off"/></svg>
+            </button>
+            <button id="tilePtz6" class="tile-icon hidden" type="button" aria-expanded="false" data-i18n-title="ptz.show">
+              <svg class="icon"><use href="#ic-ptz"/></svg>
             </button>
             <details id="tileOptions6" class="tile-options">
               <summary class="tile-icon" data-i18n-title="tile.menu">
@@ -300,38 +319,36 @@
         </div>
       </div>
 
-      <div id="ptzLayer" class="ptz-layer">
-        <div id="ptzCard" class="card hidden">
-          <div class="card-title" data-i18n="ptz.title"></div>
-          <div id="ptzHint" class="muted"></div>
-          <div class="ptz-main">
-            <div id="ptzPad" class="ptz-pad">
-              <button data-dir="-1,1" data-i18n-title="ptz.dir.ul">↖</button>
-              <button data-dir="0,1" data-i18n-title="ptz.dir.u">↑</button>
-              <button data-dir="1,1" data-i18n-title="ptz.dir.ur">↗</button>
-              <button data-dir="-1,0" data-i18n-title="ptz.dir.l">←</button>
-              <button id="ptzHome" data-i18n-title="ptz.home">⌂</button>
-              <button data-dir="1,0" data-i18n-title="ptz.dir.r">→</button>
-              <button data-dir="-1,-1" data-i18n-title="ptz.dir.dl">↙</button>
-              <button data-dir="0,-1" data-i18n-title="ptz.dir.d">↓</button>
-              <button data-dir="1,-1" data-i18n-title="ptz.dir.dr">↘</button>
-            </div>
-            <div id="ptzZoomRow" class="ptz-zoom">
-              <button id="ptzZoomIn" data-i18n-title="ptz.zoomIn">＋</button>
-              <span class="muted" data-i18n="ptz.zoom"></span>
-              <button id="ptzZoomOut" data-i18n-title="ptz.zoomOut">－</button>
-            </div>
+      <div id="ptzCard" class="card ptz-card hidden">
+        <div class="card-title" data-i18n="ptz.title"></div>
+        <div id="ptzHint" class="muted"></div>
+        <div class="ptz-main">
+          <div id="ptzPad" class="ptz-pad">
+            <button data-dir="-1,1" data-i18n-title="ptz.dir.ul">↖</button>
+            <button data-dir="0,1" data-i18n-title="ptz.dir.u">↑</button>
+            <button data-dir="1,1" data-i18n-title="ptz.dir.ur">↗</button>
+            <button data-dir="-1,0" data-i18n-title="ptz.dir.l">←</button>
+            <button id="ptzHome" data-i18n-title="ptz.home">⌂</button>
+            <button data-dir="1,0" data-i18n-title="ptz.dir.r">→</button>
+            <button data-dir="-1,-1" data-i18n-title="ptz.dir.dl">↙</button>
+            <button data-dir="0,-1" data-i18n-title="ptz.dir.d">↓</button>
+            <button data-dir="1,-1" data-i18n-title="ptz.dir.dr">↘</button>
           </div>
-          <label><span><span data-i18n="ptz.speed"></span> <span id="ptzSpeedVal"></span></span>
-            <input type="range" id="ptzSpeed" min="5" max="100" step="5" value="50">
-          </label>
-          <div id="ptzPresetRow" class="row">
-            <select id="ptzPreset" class="grow"></select>
-            <button id="ptzGoPreset" data-i18n="ptz.goto"></button>
-            <button id="ptzReloadPresets" data-i18n-title="ptz.reload">↻</button>
+          <div id="ptzZoomRow" class="ptz-zoom">
+            <button id="ptzZoomIn" data-i18n-title="ptz.zoomIn">＋</button>
+            <span class="muted" data-i18n="ptz.zoom"></span>
+            <button id="ptzZoomOut" data-i18n-title="ptz.zoomOut">－</button>
           </div>
-          <label id="ptzCenterRow" class="inline"><input type="checkbox" id="ptzClickCenter" checked> <span data-i18n="ptz.clickCenter"></span></label>
         </div>
+        <label><span><span data-i18n="ptz.speed"></span> <span id="ptzSpeedVal"></span></span>
+          <input type="range" id="ptzSpeed" min="5" max="100" step="5" value="50">
+        </label>
+        <div id="ptzPresetRow" class="row">
+          <select id="ptzPreset" class="grow"></select>
+          <button id="ptzGoPreset" data-i18n="ptz.goto"></button>
+          <button id="ptzReloadPresets" data-i18n-title="ptz.reload">↻</button>
+        </div>
+        <label id="ptzCenterRow" class="inline"><input type="checkbox" id="ptzClickCenter" checked> <span data-i18n="ptz.clickCenter"></span></label>
       </div>
 
       <div id="tilePager" class="tile-pager hidden">

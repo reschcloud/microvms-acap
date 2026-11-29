@@ -2,10 +2,12 @@
  * PTZ control for Micro VMS
  * SPDX-License-Identifier: AGPL-3.0-only
  *
- * Shown only if
+ * A tile shows its PTZ button (in the tab with snapshot and sound) only if
  *   1. the device supports PTZ (Properties.PTZ.PTZ=yes),
  *   2. the logged-in user may control PTZ (group "ptz" or admin), and
- *   3. the selected video channel offers PTZ commands (ptz.cgi?info=1&camera=N).
+ *   3. the tile's channel offers PTZ commands (ptz.cgi?info=1&camera=N).
+ * The button opens the PTZ card above that tab; it controls the active tile, and
+ * clicks / the wheel in the picture steer only while the card is open.
  *
  * Control: /axis-cgi/com/ptz.cgi (VAPIX PTZ API) on the selected channel
  *   - pad / arrow keys      -> continuouspantiltmove (hold)
@@ -30,7 +32,14 @@
     commands: new Set(),
     moving: null,           // 'pt' | 'zoom' while a button/key is held
     applySeq: 0,
+    openTile: null,         // tile index whose tab holds the open card
+    cache: new Map(),       // camera -> Promise<Set> of its PTZ commands
+    tilesSeq: 0,
   };
+
+  const tileEl = (index, name) => $(index === 0 ? name : name + (index + 1));
+  const USABLE = ['continuouspantiltmove', 'continuouszoommove', 'center', 'areazoom', 'gotoserverpresetname'];
+  const usable = (cmds) => USABLE.some((c) => cmds.has(c));
 
   // ------------------------------------------------------------ Requests
 
@@ -89,6 +98,16 @@
       });
     } catch (e) { /* error -> no PTZ on this channel */ }
     return cmds;
+  }
+
+  /** Asked once per channel; a failed query is not cached. */
+  function commandsOf(camera) {
+    if (!ptz.cache.has(camera)) {
+      const query = channelCommands(camera);
+      ptz.cache.set(camera, query);
+      query.then((cmds) => { if (!cmds.size) ptz.cache.delete(camera); });
+    }
+    return ptz.cache.get(camera);
   }
 
   const supports = (cmd) => ptz.commands.has(cmd);
@@ -178,6 +197,9 @@
   // ------------------------------------------------------------ UI
 
   const active = () => ptz.enabled && ptz.live;
+  /** Picture clicks and the wheel steer only while the card is open. */
+  const steering = () => active() && ptz.openTile != null;
+  const activeIndex = () => (ui() && ui().activeTile ? ui().activeTile() : 0);
 
   function setLive(live) {
     ptz.live = live;
@@ -187,7 +209,56 @@
     const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
     for (const video of videos) video.classList.remove('ptz-active');
     const current = (ui() && ui().activeVideo && ui().activeVideo()) || $('video');
-    if (current) current.classList.toggle('ptz-active', active() && $('ptzClickCenter').checked);
+    if (current) current.classList.toggle('ptz-active', steering() && $('ptzClickCenter').checked);
+  }
+
+  function setButton(index, open) {
+    const btn = tileEl(index, 'tilePtz');
+    if (!btn) return;
+    btn.setAttribute('aria-expanded', String(open));
+    const text = t(open ? 'ptz.hide' : 'ptz.show');
+    btn.dataset.tip = text;
+    btn.setAttribute('aria-label', text);
+  }
+
+  function closeCard() {
+    if (ptz.openTile != null) setButton(ptz.openTile, false);
+    ptz.openTile = null;
+    stopAll();
+    $('ptzCard').classList.add('hidden');
+    setLive(ptz.live);
+  }
+
+  /** The card moves into the tab of the tile it controls. */
+  function openCard(index) {
+    const host = tileEl(index, 'tileAudio')?.parentElement;
+    if (!host) return;              // applyChannel closes it again if the channel cannot steer
+    if (ptz.openTile != null && ptz.openTile !== index) setButton(ptz.openTile, false);
+    host.appendChild($('ptzCard'));
+    ptz.openTile = index;
+    setButton(index, true);
+    $('ptzCard').classList.remove('hidden');
+    setLive(ptz.live);
+  }
+
+  function toggleCard(index) {
+    if (ptz.openTile === index) closeCard();
+    else openCard(index);
+  }
+
+  /** Shows the PTZ button on every visible tile whose channel can be steered. */
+  async function refreshButtons() {
+    const seq = ++ptz.tilesSeq;
+    const tiles = (ui() && ui().tiles && ui().tiles()) || [];
+    const allowed = await ptz.allowed;
+    for (const tile of tiles) {
+      const btn = tileEl(tile.index, 'tilePtz');
+      if (!btn) continue;
+      const show = allowed && tile.visible && tile.channel != null && usable(await commandsOf(tile.channel));
+      if (seq !== ptz.tilesSeq) return;
+      btn.classList.toggle('hidden', !show);
+      if (!show && ptz.openTile === tile.index) closeCard();
+    }
   }
 
   async function applyChannel(camera) {
@@ -195,27 +266,30 @@
     stopAll();                      // stop movement on the previous channel
     ptz.camera = camera;
     ptz.enabled = false;
-    $('ptzCard').classList.add('hidden');
+    // The card belongs to one tile: selecting another tile closes it.
+    if (ptz.openTile != null && ptz.openTile !== activeIndex()) closeCard();
     const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
     for (const video of videos) video.classList.remove('ptz-active');
-    if (camera == null || !(await ptz.allowed)) return;
-    const cmds = await channelCommands(camera);
+    if (camera == null || !(await ptz.allowed)) { closeCard(); return; }
+    const cmds = await commandsOf(camera);
     if (seq !== ptz.applySeq) return;
     ptz.commands = cmds;
-    const usable = ['continuouspantiltmove', 'continuouszoommove', 'center', 'areazoom', 'gotoserverpresetname']
-      .some((c) => cmds.has(c));
-    if (!usable) return;           // no PTZ on this channel
+    if (!usable(cmds)) { closeCard(); return; }   // no PTZ on this channel
     ptz.enabled = true;
     $('ptzPad').classList.toggle('hidden', !supports('continuouspantiltmove'));
     $('ptzZoomRow').classList.toggle('hidden', !supports('continuouszoommove'));
     $('ptzPresetRow').classList.toggle('hidden', !supports('gotoserverpresetname'));
     $('ptzCenterRow').classList.toggle('hidden', !supports('center') && !supports('areazoom'));
-    $('ptzCard').classList.remove('hidden');
     setLive(!ui() || ui().mode() === 'live');
     if (supports('gotoserverpresetname')) loadPresets();
   }
 
   function wireUi() {
+    for (let index = 0; index < 6; index++) {
+      const btn = tileEl(index, 'tilePtz');
+      // The tile's pointerdown has made it the active tile (and PTZ target) already.
+      if (btn) btn.addEventListener('click', (ev) => { ev.stopPropagation(); toggleCard(index); });
+    }
     document.querySelectorAll('#ptzPad [data-dir]').forEach((btn) => {
       const [dx, dy] = btn.dataset.dir.split(',').map(Number);
       bindHold(btn, () => startPanTilt(dx, dy));
@@ -239,14 +313,14 @@
     for (const video of videos) {
       video.addEventListener('click', (ev) => {
         if (ev.detail > 1) return; // double-click belongs to the tile zoom
-        if (!active() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
+        if (!steering() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
         if (!$('ptzClickCenter').checked || !supports('center')) return;
         const p = videoPoint(ev);
         if (!p) return;
         send({ center: `${p.x},${p.y}`, imagewidth: String(p.w), imageheight: String(p.h) });
       });
       video.addEventListener('wheel', (ev) => {
-        if (!active() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
+        if (!steering() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
         if (!$('ptzClickCenter').checked || !supports('areazoom')) return;
         ev.preventDefault();
         if (wheelTimer) return;                      // throttle: max. 1 command / 400 ms
@@ -287,6 +361,8 @@
   // Listeners first (synchronously), so no event from app.js is missed
   document.addEventListener('microvms:mode', (ev) => { if (ptz.enabled) setLive(ev.detail.mode === 'live'); else ptz.live = ev.detail.mode === 'live'; });
   document.addEventListener('microvms:channel', (ev) => applyChannel(ev.detail.channel));
+  document.addEventListener('microvms:tiles', refreshButtons);
   wireUi();
   ptz.allowed = checkAccess();
+  refreshButtons();
 })();

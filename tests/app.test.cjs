@@ -13,7 +13,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
-    formatBitrate, totalBitrate, updateBandwidth, updatePing, resolveShortcut, setTheater, footageAt };
+    formatBitrate, totalBitrate, updateBandwidth, updatePing, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead };
 })();`);
 
 function xml(name, attrs = {}, children = []) {
@@ -1931,6 +1931,46 @@ test('the computer clock is compared with the camera and a real deviation warns'
   await app.checkClock();
   assert.match(app.element('toast').textContent, /clock\.warnAhead.*"s":2[01]/);
   assert.match(app.state.device.clock, /clock\.ahead/);
+  assert.match(app.state.device.clock, /clock\.deviation/, 'the measured deviation is shown');
+});
+
+test('the sound button shows only where the camera has audio', async () => {
+  const app = await browser();
+  assert.equal(app.element('tileAudio').classList.contains('hidden'), true, 'unknown: no sound button');
+  app.route((url) => (url.searchParams.get('group') === 'Properties.Audio' ? 'root.Properties.Audio.Audio=yes' : undefined));
+  await app.loadAudioSupport();
+  assert.equal(app.element('tileAudio').classList.contains('hidden'), false);
+  app.route((url) => (url.searchParams.get('group') === 'Properties.Audio' ? 'root.Properties.Audio.Audio=no' : undefined));
+  await app.loadAudioSupport();
+  assert.equal(app.element('tileAudio').classList.contains('hidden'), true);
+});
+
+test('the timeline moves on before the playhead leaves it', async () => {
+  const app = await browser();
+  const span = 60 * 60 * 1000;
+  const wait = () => new Promise((r) => setTimeout(r, 5));
+  let now = Date.now();
+  app.setView(now - 0.5 * span, now + 0.5 * span);
+  app.followPlayhead();
+  await wait();
+  app.followPlayhead();
+  assert.equal(app.state.viewEnd - app.state.viewStart, span, 'in the middle: no move');
+  const start = Date.now() - 0.97 * span;
+  app.setView(start, start + span);
+  app.followPlayhead();
+  await wait();
+  app.followPlayhead();
+  now = Date.now();
+  assert.ok(app.state.viewStart > start, 'the view moved on');
+  assert.ok(Math.abs((now - app.state.viewStart) / span - 0.75) < 0.01, 'live lands at three quarters');
+  assert.equal(app.state.viewEnd - app.state.viewStart, span, 'zoom kept');
+
+  const away = Date.now() - 3 * span;   // the user looks at the past: the view stays
+  app.setView(away, away + span);
+  app.followPlayhead();
+  await wait();
+  app.followPlayhead();
+  assert.equal(app.state.viewStart, away);
 });
 
 test('previous / next clip jump to clip starts on the shared clock', async () => {

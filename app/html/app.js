@@ -20,6 +20,11 @@
   const APP_VERSION = (/[?&]v=([^&#]+)/.exec(document.currentScript?.src || '') || [])[1] || '';
   const { t } = window.I18N;
   const $ = (id) => document.getElementById(id);
+  /** Tooltip and accessible name of an icon button; an empty text removes the tooltip. */
+  function setTip(el, text, { label = true } = {}) {
+    if (text) el.setAttribute('data-tip', text); else el.removeAttribute?.('data-tip');
+    if (label && text) el.setAttribute('aria-label', text);
+  }
 
   const MIN = 60 * 1000;
   const HOUR = 60 * MIN;
@@ -55,6 +60,7 @@
     exportBoxes: [],             // { channel, input }: export checkboxes beside the lanes
     recordingNow: new Map(),     // channel -> the camera records it right now
     device: {},                  // model, serial, firmware, hostname, ipv4[], ipv6[]
+    cameraAudio: null,           // Properties.Audio.Audio: true, false or unknown (null)
     scrubTime: null,             // playhead position while it is dragged
     selectMode: false,           // export mode: dragging the timeline selects a range
     theater: false,
@@ -534,6 +540,18 @@
 
     updateTileLabel(tile);
     updateTileAudio(tile);
+    announceTiles();
+  }
+
+  /** Tells add-ons (ptz.js) once per task that channels or visible tiles changed. */
+  let tilesAnnounced = false;
+  function announceTiles() {
+    if (tilesAnnounced) return;
+    tilesAnnounced = true;
+    Promise.resolve().then(() => {
+      tilesAnnounced = false;
+      document.dispatchEvent(new CustomEvent('microvms:tiles'));
+    });
   }
 
   function ensureChannelPicker(tile) {
@@ -615,7 +633,7 @@
   function wireTile(tile) {
     tile.el.addEventListener('pointerdown', () => setActiveTile(tile));
     tile.el.addEventListener('dblclick', (ev) => {
-      if (ev?.target?.closest?.('button, summary, details, select, input, .channel-picker')) return;
+      if (ev?.target?.closest?.('button, summary, details, select, input, .channel-picker, .ptz-card')) return;
       toggleTileZoom(tile);
     });
     tile.video.addEventListener('playing', () => onTilePlaying(tile));
@@ -1623,6 +1641,7 @@
     tile.el.setAttribute('data-state', key);
     tile.el.classList.toggle('recording', key === 'live' && state.recordingNow.get(tile.channel) === true);
     $(tileId(tile, 'tileSnapshot')).disabled = !canSnapshot(tile);
+    updateTileAudio(tile);   // a silent clip hides the sound button
   }
 
   /** A picture to save: running live/playback video or a held frame. */
@@ -1646,17 +1665,36 @@
     tile.video.muted = !audioEnabled(tile) || !audioUnlocked || tile.muteUntilPlaying;
   }
 
+  /**
+   * Sound is offered only where there can be sound: the camera reports audio (or a
+   * recording of the channel has a sound track), the browser can play it, and the clip
+   * on screen is not silent.
+   */
+  function audioAvailable(tile) {
+    if (tile.channel == null || !audioSupported()) return false;
+    if (tile.mode === 'playback' && tile.rec?.hasAudio === false) return false;
+    if (state.cameraAudio === true) return true;
+    return Boolean(state.recordingsByChannel.get(tile.channel)?.recs?.some((rec) => rec.hasAudio));
+  }
+
+  async function loadAudioSupport() {
+    try {
+      const p = await fetchParams('Properties.Audio');
+      const value = p['root.Properties.Audio.Audio'] ?? p['Properties.Audio.Audio'];
+      state.cameraAudio = value == null ? null : /^yes$/i.test(value);
+    } catch (e) { state.cameraAudio = null; }
+    state.tiles.forEach(updateTileAudio);
+  }
+
   function updateTileAudio(tile) {
     const btn = $(tileId(tile, 'tileAudio'));
     const use = $(tileId(tile, 'tileAudioIcon'));
-    const supported = audioSupported();
     const on = audioEnabled(tile);
-    btn.disabled = tile.channel == null || !supported;
+    btn.classList.toggle('hidden', !audioAvailable(tile));
     btn.classList.toggle('audio-on', on);
     btn.setAttribute('aria-pressed', String(on));
-    const label = t(!supported ? 'tile.audio.unavailable' : on ? 'tile.audio.on' : 'tile.audio.off');
-    btn.setAttribute('data-tip', label);
-    btn.setAttribute('aria-label', label);
+    // The tooltip names what a click does.
+    setTip(btn, t(on ? 'tile.audio.turnOff' : 'tile.audio.turnOn'));
     use.setAttribute('href', on ? '#ic-speaker' : '#ic-speaker-off');
   }
 
@@ -1904,6 +1942,7 @@
     const allPlaying = allLive && tiles.every((t) => t.streamStatus === 'playing');
     const allPaused = tiles.length > 0 && tiles.every((t) => t.mode === 'paused' && t.pendingSeek == null);
     $('pauseIcon').setAttribute('href', allPaused ? '#ic-play' : '#ic-pause');
+    setTip($('btnPause'), t(allPaused ? 'ctl.play.title' : 'ctl.pause.title'));
     $('btnFwd').disabled = allLive;
     $('btnNextClip').disabled = allLive;
     // Live | Archive switch: a second click on Live retries a stalled live stream.
@@ -1911,7 +1950,9 @@
       $(id).classList.toggle('active', on);
       $(id).setAttribute('aria-pressed', String(on));
     }
-    $('btnLive').title = allLive && !allPlaying ? t('live.retry') : '';
+    // Visible text names the buttons; the tooltip says what a click would do.
+    setTip($('btnLive'), !allLive ? t('live.go') : !allPlaying ? t('live.retry') : '', { label: false });
+    setTip($('btnArchive'), allLive ? t('archive.go') : '', { label: false });
     if (tile !== activeTile()) return;
     const seeking = tile.pendingSeek != null;
     const live = tile.mode === 'live' && !seeking;
@@ -2100,6 +2141,7 @@
     const mode = state.selectMode;
     bar.classList.toggle('hidden', !mode);
     $('btnExportLabel').textContent = t(mode ? 'exp.saveSelection' : 'exp.mode');
+    setTip($('btnExport'), t(mode ? 'exp.title.save' : 'exp.title'), { label: false });
     const warning = $('selWarn');
     warning.classList.add('hidden');
     if (!active) {
@@ -2286,11 +2328,25 @@
       ctx.lineTo(W, y + laneH - 0.5);
       ctx.stroke();
 
+      // A recording is a bar with half circles centered on its start and its end: the
+      // edges of a recording are fuzzy (Zipstream GOPs, pre/post buffers), the exact
+      // times sit in the middle of the round caps.
+      const barTop = y + inset;
+      const barH = laneH - 2 * inset - 2;
+      const radius = barH / 2;
+      const cap = (x, from, to) => {
+        if (x < -radius || x > W + radius) return;
+        ctx.beginPath();
+        ctx.arc(x, barTop + radius, radius, from, to);
+        ctx.fill();
+      };
       const bar = (r, color) => {
         const pixels = recordingPixels(r);
         if (!pixels) return;
         ctx.fillStyle = color;
-        ctx.fillRect(pixels.left, y + inset, pixels.width, laneH - 2 * inset - 2);
+        ctx.fillRect(pixels.left, barTop, pixels.width, barH);
+        cap(xOf(r.start), Math.PI / 2, Math.PI * 1.5);
+        cap(xOf(recStop(r)), -Math.PI / 2, Math.PI / 2);
       };
       // Blue for every recording, then yellow for events so overlaps stay yellow.
       for (const r of lane.recs) if (r.type !== 'triggered') bar(r, COLORS.continuous);
@@ -2341,6 +2397,29 @@
   }
 
   const showDay = (dayStart) => setView(dayStart, shiftDay(dayStart, 1));
+
+  const FOLLOW_AT = 0.95;           // the view moves on once the playhead reaches 95 %
+  let lastPlayhead = null;
+
+  /**
+   * A running playhead never leaves the timeline: shortly before the right edge the
+   * view moves on (zoom kept). Playback lands at a quarter of the width, live at three
+   * quarters (there is nothing to see in the future). A playhead the user has scrolled
+   * out of view stays out of view.
+   */
+  function followPlayhead() {
+    if (drag || state.scrubTime != null || state.selectMode) { lastPlayhead = null; return; }
+    const time = playheadTime();
+    const before = lastPlayhead;
+    lastPlayhead = time;
+    if (before == null || !(time > before)) return;
+    const span = state.viewEnd - state.viewStart;
+    if (!(span > 0)) return;
+    const was = (before - state.viewStart) / span;
+    if (was < 0 || was > 1 || (time - state.viewStart) / span < FOLLOW_AT) return;
+    const start = time - (activeTile().mode === 'live' ? 0.75 : 0.25) * span;
+    setView(start, start + span);
+  }
   const stepDay = (n) => showDay(shiftDay(startOfDay((state.viewStart + state.viewEnd) / 2), n));
 
   function zoom(factor, anchorT) {
@@ -2421,6 +2500,7 @@
     const recs = [...state.recordingsByChannel.values()].flatMap((data) => data.recs);
     const none = recs.length > 0 && !recs.some((rec) => rec.hasAudio);
     $('expAudioHint').classList.toggle('hidden', !none);
+    state.tiles.forEach(updateTileAudio);   // a sound track proves audio on its channel
   }
 
   function frameCanvas(video) {
@@ -3173,6 +3253,13 @@
     return { offset, uncertainty, off: Math.abs(offset) - uncertainty > CLOCK_TOLERANCE };
   }
 
+  /** 1234 -> "1,2" (German) or "1.2"; signed: "+1,2" / "−1,2". */
+  function fmtSeconds(ms, signed = false) {
+    const text = (Math.abs(ms) / 1000).toFixed(1);
+    const local = window.I18N.lang === 'de' ? text.replace('.', ',') : text;
+    return signed ? `${ms < 0 ? '−' : '+'}${local}` : local;
+  }
+
   async function checkClock() {
     const sentAt = Date.now();
     const camera = await cameraNow();
@@ -3180,9 +3267,11 @@
     if (camera == null) return;
     const result = clockOffset(camera, sentAt, receivedAt);
     const seconds = Math.round(Math.abs(result.offset) / 1000);
+    // The settings show the measured deviation with its uncertainty, also when in sync.
+    const deviation = t('clock.deviation', { s: fmtSeconds(result.offset, true), u: fmtSeconds(result.uncertainty) });
     state.device.clock = result.off
-      ? t(result.offset > 0 ? 'clock.ahead' : 'clock.behind', { s: seconds })
-      : t('clock.ok');
+      ? `${t(result.offset > 0 ? 'clock.ahead' : 'clock.behind', { s: seconds })} (${deviation})`
+      : t('clock.ok', { d: deviation });
     state.device.clockOff = result.off;
     renderDeviceInfo();
     if (result.off && !clockWarned) {
@@ -3390,6 +3479,7 @@
     panel.classList.toggle('open', open);
     panel.setAttribute('aria-hidden', String(!open));
     $('btnInspector').setAttribute('aria-expanded', String(open));
+    setTip($('btnInspector'), t(open ? 'inspector.hide' : 'inspector.show'));
     store.set('inspector', open ? '1' : '0');
     if (pinnedBefore || (open && inspectorPinned)) resizeCanvas();
   }
@@ -3525,11 +3615,6 @@
 
   // ------------------------------------------------------------ Shortcuts
 
-  const SHORTCUT_TIPS = {
-    btnPause: 'K / Space', btnBack: 'Shift+J', btnBack5: 'J / ←',
-    btnFwd: 'Shift+L', btnPrevClip: 'P', btnNextClip: 'N', btnHelp: '?',
-  };
-
   function resolveShortcut(ev, context = {}) {
     const key = ev.key;
     if (context.typing || context.dialog || ev.altKey || ev.ctrlKey || ev.metaKey) return null;
@@ -3613,9 +3698,8 @@
   function showTip(element) {
     const base = element.dataset.tip || (element.dataset.i18nTitle ? t(element.dataset.i18nTitle) : '');
     if (!base) return;
-    const shortcut = SHORTCUT_TIPS[element.id];
     const tip = $('tooltip');
-    tip.textContent = shortcut ? `${base} · ${shortcut}` : base;
+    tip.textContent = base;
     tip.classList.remove('hidden');
     const rect = element.getBoundingClientRect();
     const width = tip.offsetWidth || 0;
@@ -3702,6 +3786,7 @@
     }
     followSharedClock();
     if (compactShown) showToday();
+    else followPlayhead();
     if (!drag) draw();
   }, 250);
 
@@ -3728,6 +3813,8 @@
     channel: () => activeTile().channel,
     activeVideo: () => activeTile().video,
     videos: () => state.tiles.map((tile) => tile.video),
+    activeTile: () => state.active,
+    tiles: () => state.tiles.map((tile) => ({ index: tile.id, channel: tile.channel, visible: tile.visible })),
   };
 
   function saveSessionSnapshot() {
@@ -3766,7 +3853,7 @@
     loadDeviceInfo().then(checkClock);
     setInterval(checkClock, CLOCK_CHECK_EVERY);
     loadStorage();
-    await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions()]);
+    await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions(), loadAudioSupport()]);
     if (session && Array.isArray(session.channels)) {
       session.channels.forEach((camera, index) => {
         const tile = state.tiles[index];

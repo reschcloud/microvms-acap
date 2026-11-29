@@ -144,6 +144,7 @@ button:hover { background: var(--surface-3); }
 button:active { transform: scale(.97); }
 button:disabled { opacity: .35; cursor: default; transform: none; }
 select { padding-right: 30px; cursor: pointer; }
+select:disabled { opacity: .45; cursor: default; }
 input[type="checkbox"], input[type="range"] { min-height: 0; padding: 0; accent-color: var(--accent); }
 input[type="checkbox"] { width: 20px; height: 20px; }
 summary { cursor: pointer; list-style: none; }
@@ -296,7 +297,7 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
 .tile-icon .icon { width: 16px; height: 16px; }
 button.tile-icon.audio-on,
 .video-grid:not(.layout-1) .video-wrap.active button.tile-icon.audio-on { background: var(--export); color: var(--on-export); }
-.tile-options[open] summary { background: var(--accent); color: var(--on-accent); }
+.tile-options[open] summary, .tile-icon[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); }
 .tile-options { position: relative; display: flex; }
 .tile-options summary { display: inline-flex; align-items: center; justify-content: center; }
 .tile-menu-body {
@@ -371,6 +372,10 @@ button.tile-icon.audio-on,
 .channel-choice:hover { background: var(--surface-2); }
 .channel-choice.active { background: var(--accent); color: var(--on-accent); }
 
+/* Clicks go to what is drawn (picture, tabs, empty slot), not to the free grid cell around it. */
+.video-wrap { pointer-events: none; }
+.video-wrap > :not(.stream-info), .video-wrap.empty::after { pointer-events: auto; }
+
 /* Channel name: a small tab on the lower left tile edge, outside the picture. */
 .video-wrap { display: flex; flex-direction: column; background: transparent; --tab: 28px; }
 /* The picture takes the stream's own aspect ratio (--ar, set from the video; 16:9
@@ -422,7 +427,7 @@ button.tile-icon.audio-on,
   background: var(--surface-2);
   color: var(--text);
 }
-.video-wrap > .tile-label { margin-left: calc(var(--side) + 12px); max-width: calc(var(--vw) - 24px - 112px); }
+.video-wrap > .tile-label { margin-left: calc(var(--side) + 12px); max-width: calc(var(--vw) - 24px - 144px); }
 /* Stream info overlay (settings): top left corner of the picture. */
 .stream-info {
   position: absolute;
@@ -442,7 +447,8 @@ button.tile-icon.audio-on,
 }
 .video-grid:not(.layout-1) .video-wrap.active > .tile-tools { background: var(--accent-strong); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active .tile-icon:hover,
-.video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
+.video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary,
+.video-grid:not(.layout-1) .video-wrap.active .tile-icon[aria-expanded="true"] { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tile-name { overflow: hidden; text-overflow: ellipsis; }
 .tile-label .clock { font-weight: 400; font-variant-numeric: tabular-nums; opacity: .8; }
@@ -468,7 +474,6 @@ button.tile-icon.audio-on,
   border: 2px dashed var(--surface-3);
   border-radius: var(--radius);
   background: var(--surface);
-  pointer-events: none;
 }
 .video-wrap.empty .tile-empty-cta { background: var(--surface-2); color: var(--text); }
 .video-wrap.empty .tile-empty-cta:hover { background: var(--surface-3); }
@@ -686,8 +691,18 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 
 /* ---------------------------------------------------------------- PTZ */
 
-.ptz-layer { position: absolute; z-index: 20; left: 14px; bottom: 84px; width: min(280px, calc(100% - 28px)); pointer-events: none; }
-.ptz-layer #ptzCard { pointer-events: auto; background: var(--popover); box-shadow: var(--shadow); }
+/* The PTZ card opens from the PTZ button in the tab of the controlled tile. */
+.ptz-card {
+  position: absolute;
+  z-index: 30;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  color: var(--text);
+  background: var(--popover);
+  box-shadow: var(--shadow);
+}
 .card.disabled .ptz-main, .card.disabled #ptzPresetRow, .card.disabled label { opacity: .4; pointer-events: none; }
 .ptz-main { display: flex; gap: 14px; align-items: center; justify-content: center; }
 .ptz-pad { display: grid; grid-template-columns: repeat(3, var(--control)); grid-template-rows: repeat(3, var(--control)); gap: 4px; }
@@ -817,8 +832,7 @@ body.theater .theater-exit {
   transition: opacity var(--dur) var(--ease);
 }
 body.theater #sourceChoices,
-body.theater #manualSourceInfo,
-body.theater .ptz-layer { display: none !important; }
+body.theater #manualSourceInfo { display: none !important; }
 
 /* ---------------------------------------------------------------- Narrow screens */
 
@@ -849,7 +863,7 @@ body.theater .ptz-layer { display: none !important; }
   .video-grid .video-wrap.active { display: flex !important; height: auto; container-type: normal; }
   .video-wrap video { width: 100%; }
   .video-grid:not(.layout-1) .video-wrap.active video { outline: 0; }   /* only one tile: no selection frame */
-  .video-wrap > .tile-label { margin-left: 8px; max-width: calc(100% - 16px - 112px); }
+  .video-wrap > .tile-label { margin-left: 8px; max-width: calc(100% - 16px - 144px); }
   .video-wrap > .tile-tools { right: 8px; bottom: 0; }
   .stream-info { top: 8px; left: 8px; max-width: calc(100% - 16px); }
   .tile-pager { display: flex; align-items: center; justify-content: center; gap: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -917,7 +931,6 @@ body.theater .ptz-layer { display: none !important; }
   .selection-actions { margin-left: auto; }
   .tl-status { top: 30px; right: 6px; max-width: calc(100% - 12px); }
 
-  .ptz-layer { left: 8px; right: 8px; width: auto; bottom: 8px; }
   .inspector { padding-bottom: env(safe-area-inset-bottom); }
   .help-grid { grid-template-columns: 1fr; }
   .toast { bottom: calc(96px + env(safe-area-inset-bottom)); }
