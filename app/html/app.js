@@ -1,6 +1,6 @@
 /*
  * Micro VMS – web UI for Axis cameras (ACAP)
- * SPDX-License-Identifier: AGPL-3.0-only
+ * SPDX-License-Identifier: EUPL-1.2
  *
  * Live:      RTSP over WebSocket (/rtsp-over-websocket) -> MSE, via media-stream-library
  * Playback:  same pipeline with recordingid + npt offset

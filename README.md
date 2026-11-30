@@ -123,7 +123,7 @@ microvms-acap/
 └── app/
     ├── manifest.json        # schemaVersion 2.2.0, architecture "all", settingPage index.html
     ├── microvms             # Platzhalter-Prozess (hält die App im Status "Running")
-    ├── LICENSE              # AGPL-3.0 (wird ins .eap gepackt; Kopie im Wurzelverzeichnis)
+    ├── LICENSE              # EUPL-1.2 (wird ins .eap gepackt; Kopie im Wurzelverzeichnis)
     └── html/
         ├── index.html
         ├── style.css
@@ -150,6 +150,6 @@ microvms-acap/
 
 ## Lizenz
 
-Micro VMS steht unter der [GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`). Wer die App verändert und anderen über das Netzwerk bereitstellt, muss ihnen den Quellcode der veränderten Fassung zugänglich machen.
+Micro VMS steht unter der [European Union Public Licence v. 1.2](LICENSE) (`EUPL-1.2`). Wer die App verändert und die veränderte Fassung weitergibt, muss sie unter derselben Lizenz veröffentlichen. Die Lizenz ist mit der MIT-Lizenz der mitgelieferten Bibliothek kompatibel. Frühere Releases bis 0.7.3 stehen unter der AGPL-3.0-only; ab 0.7.4 gilt die EUPL-1.2.
 
-Die mitgelieferte [media-stream-library](app/html/vendor/media-stream-library.LICENSE.txt) von Axis steht unter der MIT-Lizenz.
+Die mitgelieferte [media-stream-library](app/html/vendor/media-stream-library.LICENSE.txt) von Axis Communications AB steht unter der MIT-Lizenz; ihre Lizenzdatei bleibt im Paket (`html/vendor/media-stream-library.LICENSE.txt`). Weitere fremde Komponenten enthält das `.eap` nicht: Die Oberfläche, `mkvconcat.js` und der `microvms`-Prozess sind eigene Dateien, die Icons sind eigene Zeichnungen. Das Build-Image der ACAP Native SDK wird nur zum Bauen verwendet und nicht mitgeliefert.

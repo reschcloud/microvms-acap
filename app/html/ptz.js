@@ -1,6 +1,6 @@
 /*
  * PTZ control for Micro VMS
- * SPDX-License-Identifier: AGPL-3.0-only
+ * SPDX-License-Identifier: EUPL-1.2
  *
  * A tile shows its PTZ button (in the tab with snapshot and sound) only if
  *   1. the device supports PTZ (Properties.PTZ.PTZ=yes),

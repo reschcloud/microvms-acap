@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: EUPL-1.2
 # Micro VMS – die eigentliche Logik läuft komplett im Browser (html/).
 # Dieser Prozess hält die App im Status "Running", damit die Kamera-Oberfläche
 # den "Öffnen"-Button anzeigt, und veröffentlicht alle 3 s die Auslastung der
