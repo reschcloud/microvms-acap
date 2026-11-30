@@ -427,6 +427,28 @@ test('a missing SD card replaces the lock and the fill meter with a notice', asy
   assert.equal(app.element('storageStatus').textContent, '');
 });
 
+test('without any recordings the transport and the archive entry stay disabled', async () => {
+  const app = await browser();
+  const transport = ['btnPause', 'btnBack', 'btnBack5', 'btnFwd', 'btnPrevClip', 'btnNextClip'];
+  const disabled = (id) => app.element(id).disabled;
+
+  app.route(() => recordings(0));
+  await app.refreshRecordings();
+  for (const id of transport) assert.equal(disabled(id), true, id);
+  assert.equal(disabled('btnArchive'), true, 'no archive without footage');
+  assert.equal(disabled('btnLive'), false, 'live always works');
+
+  // With footage the playback controls come back; forward stays off in live.
+  app.route(() => recordings(1, recording('r1', fixtureTime, fixtureTime + 60000)));
+  await app.refreshRecordings();
+  assert.equal(disabled('btnPause'), false);
+  assert.equal(disabled('btnBack5'), false);
+  assert.equal(disabled('btnPrevClip'), false);
+  assert.equal(disabled('btnArchive'), false);
+  assert.equal(disabled('btnFwd'), true);
+  assert.equal(disabled('btnNextClip'), true);
+});
+
 test('shortcut resolution and theater mode follow the desktop rules', async () => {
   const app = await browser();
   assert.equal(app.resolveShortcut({ key: ' ' }, {}), 'pause');

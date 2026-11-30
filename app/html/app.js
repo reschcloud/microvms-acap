@@ -54,6 +54,7 @@
     baseCt: null,                // video.currentTime at first frame (fallback)
     pausedAt: null,
     recordings: [],              // recordings of the selected channel
+    hasRecordings: null,         // null = not known yet, false = the timeline found none
     recordingsByChannel: new Map(),
     unassignedRecordings: [],
     exportChannels: new Map(),   // channel -> export checkbox
@@ -1980,13 +1981,20 @@
     const allPaused = tiles.length > 0 && tiles.every((t) => t.mode === 'paused' && t.pendingSeek == null);
     $('pauseIcon').setAttribute('href', allPaused ? '#ic-play' : '#ic-pause');
     setTip($('btnPause'), t(allPaused ? 'ctl.play.title' : 'ctl.pause.title'));
-    $('btnFwd').disabled = allLive;
-    $('btnNextClip').disabled = allLive;
+    // Playback needs footage: gray the transport and the archive entry while the
+    // timeline knows of no recordings at all (unknown or a failed query keeps them on).
+    const canPlay = state.hasRecordings !== false;
+    for (const id of ['btnPause', 'btnBack', 'btnBack5', 'btnPrevClip']) $(id).disabled = !canPlay;
+    $('btnFwd').disabled = !canPlay || allLive;
+    $('btnNextClip').disabled = !canPlay || allLive;
     // Live | Archive switch: a second click on Live retries a stalled live stream.
     for (const [id, on] of [['btnLive', allLive], ['btnArchive', !allLive]]) {
       $(id).classList.toggle('active', on);
       $(id).setAttribute('aria-pressed', String(on));
     }
+    // Entering the archive only makes sense with footage; leave it usable when it
+    // is already the current mode.
+    $('btnArchive').disabled = !canPlay && allLive;
     // Visible text names the buttons; the tooltip says what a click would do.
     setTip($('btnLive'), !allLive ? t('live.go') : !allPlaying ? t('live.retry') : '', { label: false });
     setTip($('btnArchive'), allLive ? t('archive.go') : '', { label: false });
@@ -2525,6 +2533,11 @@
       if (result.unknown.some(visible)) unknownVisible = true;
     }
     state.recordingsByChannel = map;
+    // Playback needs footage: without any in the loaded window the transport and
+    // the archive entry are disabled. A failed request keeps the last knowledge.
+    if (!failed && map.size === channels.length) {
+      state.hasRecordings = [...map.values()].some((data) => data.recs.length > 0 || data.unknown.length > 0);
+    }
     const active = map.get(state.channel);
     state.recordings = active ? active.recs : [];
     state.unassignedRecordings = active ? active.unknown : [];
@@ -2534,6 +2547,7 @@
       : failed ? t('toast.timeline', { msg: failed.message })
       : t('tl.empty'));
     updateAudioOption();
+    updateModeUi();
     resizeCanvas();
   }
 
@@ -3733,12 +3747,15 @@
     if (action === 'help') { ev.preventDefault(); openHelp(); return; }
     ev.preventDefault();
     resetTheaterIdle();
+    // Playback keys do nothing while the timeline knows of no footage, matching
+    // the grayed transport buttons.
+    const canPlay = state.hasRecordings !== false;
     switch (action) {
-      case 'pause': togglePauseAll(); break;
-      case 'back5': skipBackAll(SKIP_SHORT); break;
-      case 'back30': skipBackAll(SKIP); break;
-      case 'forward5': skipForwardAll(SKIP_SHORT); break;
-      case 'forward30': skipForwardAll(SKIP); break;
+      case 'pause': if (canPlay) togglePauseAll(); break;
+      case 'back5': if (canPlay) skipBackAll(SKIP_SHORT); break;
+      case 'back30': if (canPlay) skipBackAll(SKIP); break;
+      case 'forward5': if (canPlay) skipForwardAll(SKIP_SHORT); break;
+      case 'forward30': if (canPlay) skipForwardAll(SKIP); break;
       case 'zoomIn': zoom(0.8, currentWall()); break;
       case 'zoomOut': zoom(1.25, currentWall()); break;
       default:
