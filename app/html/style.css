@@ -452,6 +452,8 @@ button.tile-icon.audio-on,
 .video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary,
 .video-grid:not(.layout-1) .video-wrap.active .tile-icon[aria-expanded="true"] { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
 .video-grid:not(.layout-1) .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* Single view: with one camera in view the tile stays selected, so it needs the frame too. */
+.video-grid.layout-1 .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tile-name { overflow: hidden; text-overflow: ellipsis; }
 .tile-label .clock { font-weight: 400; font-variant-numeric: tabular-nums; opacity: .8; }
 /* State dot: green live, red live while recording, blue playback,
