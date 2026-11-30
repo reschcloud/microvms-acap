@@ -19,11 +19,13 @@ Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Ti
 - **Ton pro Kachel**: mehrere Kacheln gleichzeitig möglich, die Wahl wird pro Kanal gemerkt und ist nach einem Reload ab der ersten Nutzergeste hörbar. Der Knopf erscheint nur, wenn die Kamera Ton meldet (`Properties.Audio.Audio=yes`) oder eine Aufnahme des Kanals eine Tonspur hat, und nicht bei stummen Clips.
 - **PTZ** – der PTZ-Knopf im Reiter einer Kachel erscheint nur, wenn die Kamera PTZ kann (`Properties.PTZ.PTZ=yes`), der Benutzer PTZ-Rechte hat (Gruppe `ptz` oder Admin, `usergroup.cgi`) und der Kanal der Kachel PTZ-Befehle anbietet (`ptz.cgi?info=1`).
   - Er öffnet über dem Reiter Steuerkreuz und Zoom (gedrückt halten), Geschwindigkeit, Home und Presets; was der Kanal nicht kann, ist ausgeblendet.
-  - Solange die Steuerung offen ist, zentriert ein Klick ins Bild und das Mausrad zoomt auf die Mausposition. Alt+Pfeile und Alt+ + / − steuern die aktive Live-Kachel.
-  - Nur live aktiv; bei Fokusverlust oder Tabwechsel stoppt jede Bewegung sofort.
+  - Ist eine PTZ-fähige Kachel gewählt, steuert sie auch ohne offene Steuerung: `W` `A` `S` `D` und die Pfeiltasten schwenken, `Q` / `E` zoomen, das Mausrad zoomt auf die Stelle unter dem Zeiger. Gehaltene Tasten senden die Richtung alle 200 ms neu, weil die Kamera einen einzelnen Dauerbefehl sonst nicht offen hält (der Joystick sendet ohnehin laufend). Ein Klick ins Bild zentriert und ein aufgezogener Rahmen zoomt auf die Fläche, solange die Steuerung offen ist (ein Klick wählt sonst nur die Kachel). Jede erkannte PTZ-Eingabe – Taste, Rad, Joystick, Preset – lässt das PTZ-Symbol dieser Kachel und die passende Schaltfläche im Steuerfenster (Richtung, Zoom, Home) als farbigen Rahmen leuchten (blau; auf dem blauen Reiter der selektierten Kachel und der geöffneten Schaltfläche weiß). Die Markierung bleibt, solange Eingaben kommen, und fadet 500 ms nach der letzten aus; die Schaltfläche selbst wird dabei nicht verändert.
+  - Ohne gewählte Kachel bleiben PTZ-Tasten und Joystick stumm: `Esc` hebt die Auswahl auf, wenn nichts anderes offen ist, ebenso ein Klick ins leere Raster. Am Handy bleibt immer eine Kachel gewählt. Zeigt die Ansicht nur eine Kamera (1er-Raster, Auto-Raster mit einem Kanal oder Einzelansicht), bleibt diese immer gewählt – dort lässt sich die Steuerung nicht parken.
+  - USB-Joystick oder Gamepad (z. B. Axis TU9001/TU9002) steuert die gewählte Kachel: Stock schwenkt, Drehgriff (oder rechter Stick bei Standard-Gamepads) zoomt. Der Browser zeigt einen Controller erst nach dem ersten Tastendruck darauf; erkannt wird das erste angeschlossene Gerät.
+  - Nur live aktiv; bei Fokusverlust, Tabwechsel, Wechsel in das Archiv oder Verlust der Auswahl stoppt jede Bewegung sofort, ein offener Zoomrahmen verschwindet.
 - **Schnappschuss**: live als JPEG über die Kamera-API, im Archiv und in Pause als Frame des sichtbaren Bildes mit Zeitstempel im Dateinamen.
-- **Einstellungen** (Regler-Symbol oben rechts, anheftbar): Darstellung (automatisch, hell, dunkel), Sprache (Deutsch/English, sonst nach Browsersprache), Speicher mit Füllstand und Schloss für verschlüsselte Karten, Gerät (Modell, Seriennummer, Firmware, Adressen und Uhrzeit-Abweichung), Tastatur und Bedienung, Diagnose, Version.
-- **Diagnose** (in den Einstellungen): pro Kachel Auflösung, Bildrate, Codec mit H.264-Profil, Bitrate, Stream-Profil und Tonformat im Bild; dazu Ping, Bandbreite und die Auslastung der Kamera (CPU und RAM als Verlauf über 3 Minuten, Load, Temperatur, Netzverkehr). Diese Werte liest der App-Prozess alle 3 s aus `/proc` und hält sie im RAM (`/tmp/microvms/stats.json`, verlinkt als `html/stats.json`).
+- **Einstellungen** (Regler-Symbol oben rechts, anheftbar): Darstellung (automatisch, hell, dunkel), Sprache (Deutsch/English, sonst nach Browsersprache), Speicher mit Füllstand und Schloss für verschlüsselte Karten (steckt keine SD-Karte, steht dort ein Hinweis statt Schloss und Balken), Gerät (Modell, Seriennummer, Firmware, Adressen und Uhrzeit-Abweichung), Tastatur und Bedienung, Diagnose, Version. Ist auf GitHub eine neuere Version veröffentlicht, zeigt ein Punkt am Regler-Symbol und ein Hinweis unten im Blatt darauf (höchstens eine Abfrage pro Tag; ohne Internet bleibt es still, installiert wird weiter über Axis Apps).
+- **Diagnose** (in den Einstellungen): pro Kachel Auflösung, Bildrate, Codec mit H.264-Profil, Bitrate, Stream-Profil und Tonformat im Bild; dazu Ping, Bandbreite und die Auslastung der Kamera (CPU und RAM als Verlauf über 3 Minuten, Load, Temperatur, Netzverkehr). Ein Ping über 250 ms zeigt ein Warnsymbol am Einstellungs-Symbol, am Diagnose-Schalter und an der Ping-Anzeige. Diese Werte liest der App-Prozess alle 3 s aus `/proc` und hält sie im RAM (`/tmp/microvms/stats.json`, verlinkt als `html/stats.json`).
 - **Vollbild**: Topbar und Einstellungen verschwinden, die Bedienung blendet nach 2,5 s Ruhe aus und kommt bei Bewegung, Tippen oder Taste zurück; ✕ oben rechts oder `Esc` beendet.
 - **Handy** (bis 760 px Breite): eine Kachel mit Pager, nur ihr Stream läuft; Transportleiste fest unten, Einstellungen als Vollfläche, ohne Rasterwahl, Zoomknöpfe und Clip-Sprünge.
 
@@ -32,20 +34,18 @@ Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Ti
 | Taste | Aktion |
 |---|---|
 | `Space` / `K` | Pause / Weiter |
-| `J` / `L`, `←` / `→` | 5 s zurück / vor |
-| `Shift` + `J` / `L` / `←` / `→` | 30 s zurück / vor |
-| `P` / `N` | vorheriger / nächster Clip |
-| `1` `2` `4` `6`, `A` | Raster, Auto-Layout |
-| `F` | Vollbild |
-| `S` | Schnappschuss der aktiven Kachel |
-| `E` | Export: Bereich wählen / Auswahl exportieren |
-| `T` | heute |
+| `J` / `L` | 5 s zurück / vor |
+| `Shift` + `J` / `L` | 30 s zurück / vor |
+| `1` `2` `4` `6` | Raster |
 | `+` / `-` | Timeline zoomen |
-| `Alt` + Pfeile, `Alt` + `+` / `-` | PTZ |
+| `Esc` | schließt Hilfe, Auswahl, Vollbild; sonst Kachel abwählen |
 | `?` | Hilfe |
-| `Esc` | schließt Hilfe, Auswahl, Vollbild |
+| `W` `A` `S` `D`, Pfeile | PTZ schwenken (gewählte Kachel, live) |
+| `Q` / `E` | PTZ-Zoom aus / ein |
+| Mausrad im Bild | PTZ-Zoom auf die Stelle |
+| USB-Joystick / Gamepad | Stock schwenkt, Drehgriff zoomt |
 
-In Eingabefeldern sind die Kürzel aus. Tooltips nennen, was ein Klick bewirkt (z. B. „Ton einschalten“); die Kürzel stehen in der Hilfe.
+In Eingabefeldern sind die Kürzel aus. Tooltips nennen, was ein Klick bewirkt (z. B. „Ton einschalten“); die Kürzel stehen in der Hilfe. Die PTZ-Tasten und der Joystick greifen nur bei gewählter PTZ-fähiger Kachel; ohne Auswahl bleiben sie stumm.
 
 Kein eigener Server-Prozess: Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die Anmeldung an der Kamera wird mitverwendet).
 
@@ -103,14 +103,14 @@ Für Aufzeichnungen muss eine SD-Karte/NAS eingerichtet und eine Aufzeichnung in
 
 ### Kameratest
 
-1. Paket installieren, App öffnen und mit eingesetzter SD-Karte die Speicheranzeige prüfen. Falls noch nichts aufzeichnet: eine Daueraufnahme in AXIS OS einrichten. Prüfen, dass die App erst bei laufender Aufnahme „Aufnahme läuft“ meldet.
+1. Paket installieren, App öffnen und mit eingesetzter SD-Karte die Speicheranzeige prüfen. Falls noch nichts aufzeichnet: eine Daueraufnahme in AXIS OS einrichten. Prüfen, dass die App erst bei laufender Aufnahme „Aufnahme läuft“ meldet. Karte ziehen: Die Einstellungen zeigen „Keine SD-Karte erkannt“ statt Schloss und Füllstandsbalken; Diagnose einschalten und mit einem künstlich langsamen Netz einen Ping über 250 ms prüfen (Warnsymbol am Regler, am Diagnose-Schalter und an der Ping-Anzeige).
 2. Eine bekannte Uhrzeit in der Timeline oder per Datumsfeld öffnen. Direkt danach **Zurück zu Live** wählen. Eine verspätete Suche darf nicht zurück in die Wiedergabe wechseln.
    Falls Treffer keinem Kanal eindeutig zugeordnet werden können, die graue Spur anklicken und die Aufnahme unter dem Videobild auswählen. Der anschließende Clip-Export verwendet in diesem Modus nur diese eine Aufnahme.
 3. **Export** wählen, den gelben Rahmen anpassen, pro Kanal den Export-Haken prüfen und **Auswahl exportieren**. Datei(en), Bildinhalt, Zeitraum und Spulbarkeit kontrollieren. Bei mehreren Kanälen entsteht pro Kanal eine Datei; weitere Downloads über die Links starten. Falls möglich, einen Export über eine Aufnahmelücke testen.
 4. Audio: Der Lautsprecher erscheint nur bei Kameras mit Ton. In einer Kachel aktivieren, dann in mehreren Kacheln gleichzeitig. Live und Wiedergabe prüfen; bei einer Aufnahme ohne Tonspur muss das Bild stumm weiterlaufen. Nach einem Reload die gemerkte Tonwahl und die erste Nutzergeste prüfen.
 5. Export mit und ohne Audio testen (gemergt und als Einzeldateien). Ohne Audio muss die resultierende Datei in VLC/ffprobe nur die Videospur enthalten; ein passwortgeschützter ZIP-Export ohne Audio muss mit Hinweis abbrechen.
 6. Wiedergabe pausieren und Schnappschuss speichern; Dateiname und Bildinhalt prüfen. Dasselbe während laufender Wiedergabe.
-7. Mehrfachansicht prüfen: 2er/4er/6er wählen, leere Kacheln und freie Kanalwahl im Kachelmenü testen. Mit Diagnose prüfen, dass die automatische Auflösung der Kachelgröße folgt. Bei einer PTZ-Kamera erscheint der PTZ-Knopf nur auf PTZ-Kanälen; die Steuerung öffnet sich über dem Reiter dieser Kachel.
+7. Mehrfachansicht prüfen: 2er/4er/6er wählen, leere Kacheln und freie Kanalwahl im Kachelmenü testen. Mit Diagnose prüfen, dass die automatische Auflösung der Kachelgröße folgt. Bei einer PTZ-Kamera erscheint der PTZ-Knopf nur auf PTZ-Kanälen; die Steuerung öffnet sich über dem Reiter dieser Kachel. `W` `A` `S` `D` / Pfeile, `Q` / `E`, Mausrad und – falls vorhanden – den Axis-Joystick prüfen; ein aufgezogener Rahmen zoomt auf die Fläche. Danach `Esc` drücken: Die Kachel ist abgewählt, die PTZ-Tasten dürfen die Kamera nicht mehr bewegen; ein Wechsel in das Archiv oder der Fokusverlust beendet laufende Bewegungen.
 8. Diagnose in den Einstellungen: Ping, Bandbreite und Auslastung plausibel; im Hintergrund-Tab darf der Ping pausieren.
 9. Als Betrachter prüfen, dass Livebild und Timeline weiterhin nutzbar sind, auch wenn der Speicherstatus nicht gelesen werden darf. Nach einem Kameraneustart Livebild, laufende Aufnahme und alte Aufnahmen erneut prüfen.
 

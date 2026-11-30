@@ -12,8 +12,9 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, stepClip, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
-    autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout,
-    formatBitrate, totalBitrate, updateBandwidth, updatePing, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead };
+    autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
+    formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
+    compareVersions, renderUpdate, checkForUpdate };
 })();`);
 
 function xml(name, attrs = {}, children = []) {
@@ -301,6 +302,27 @@ test('network status sums stream bitrates and pings the camera', async () => {
   assert.ok(app.requests.some((url) => url.pathname.endsWith('/ping.txt')));
 });
 
+test('a ping above 250 ms marks the settings icon, the diagnostics switch and the ping value', async () => {
+  const app = await browser();
+  const ids = ['pingWarnTop', 'pingWarnDiag', 'pingWarn'];
+  const hidden = () => ids.map((id) => app.element(id).classList.contains('hidden'));
+
+  app.setPingWarning(180);
+  assert.deepEqual(hidden(), [true, true, true]);
+  app.setPingWarning(251);
+  assert.deepEqual(hidden(), [false, false, false]);
+  assert.match(app.element('pingWarn').title, /net\.slow/);
+  // Exactly 250 ms is still fine; only a value above it warns.
+  app.setPingWarning(250);
+  assert.deepEqual(hidden(), [true, true, true]);
+
+  // Turning diagnostics off drops the warning together with its measurement.
+  app.setStreamInfo(true);
+  app.setPingWarning(400);
+  app.setStreamInfo(false);
+  assert.deepEqual(hidden(), [true, true, true]);
+});
+
 test('recordings expose audio tracks and control the export audio option', async () => {
   const app = await browser();
   app.setView(fixtureTime, fixtureTime + 60000, { fetch: false });
@@ -349,20 +371,85 @@ test('the storage meter visualizes usage and shows an encrypted lock', async () 
   assert.equal(app.element('storageLock').classList.contains('encrypted'), true);
   assert.equal(app.element('storageLock').classList.contains('unencrypted'), false);
   assert.match(app.element('storageUsed').textContent, /storage\.used/);
+  assert.equal(app.element('storageNone').classList.contains('hidden'), true);
+  assert.equal(app.element('storageBar').classList.contains('hidden'), false);
+});
+
+test('an update check marks the settings button and links the release', async () => {
+  const app = await browser();
+  assert.equal(app.compareVersions('0.10.0', '0.9.9'), 1);
+  assert.equal(app.compareVersions('v0.6.2', '0.6.2'), 0);
+  assert.equal(app.compareVersions('0.6.1', '0.6.2'), -1);
+
+  app.route((url) => {
+    if (url.host === 'api.github.com') {
+      return JSON.stringify({ tag_name: 'v9.9.9', html_url: 'https://example.test/release' });
+    }
+  });
+  await app.checkForUpdate('0.6.2');
+  assert.equal(app.element('updateDot').classList.contains('hidden'), false);
+  assert.equal(app.element('updateNote').classList.contains('hidden'), false);
+  assert.match(app.element('updateText').textContent, /update\.available/);
+  assert.equal(app.element('updateLink').href, 'https://example.test/release');
+  assert.ok(app.local.get('minivms.updateChecked'), 'the daily check is remembered');
+
+  // The installed version is not an update; the hint disappears again.
+  app.renderUpdate({ version: '0.6.2', url: '' }, '0.6.2');
+  assert.equal(app.element('updateDot').classList.contains('hidden'), true);
+  assert.equal(app.element('updateNote').classList.contains('hidden'), true);
+});
+
+test('a missing SD card replaces the lock and the fill meter with a notice', async () => {
+  const app = await browser();
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) return listDisks();
+  });
+  await app.loadStorage();
+  assert.equal(app.element('storageNone').classList.contains('hidden'), false);
+  assert.equal(app.element('storageBar').classList.contains('hidden'), true);
+  assert.equal(app.element('storageLock').classList.contains('hidden'), true);
+  assert.equal(app.element('storageDiskName').textContent, 'storage.sd');
+  assert.equal(app.element('storageUsed').textContent, '');
+
+  // An empty slot reported as a disconnected disk counts as no card, too.
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) {
+      return listDisks(xml('disk', {
+        diskid: 'SD_DISK', status: 'disconnected', totalsize: '0', freesize: '0', diskencrypted: 'true',
+      }));
+    }
+  });
+  await app.loadStorage();
+  assert.equal(app.element('storageNone').classList.contains('hidden'), false);
+  assert.equal(app.element('storageBar').classList.contains('hidden'), true);
+  assert.equal(app.element('storageLock').classList.contains('hidden'), true);
+  assert.equal(app.element('storageDiskName').textContent, 'storage.sd');
+  assert.equal(app.element('storageStatus').textContent, '');
 });
 
 test('shortcut resolution and theater mode follow the desktop rules', async () => {
   const app = await browser();
   assert.equal(app.resolveShortcut({ key: ' ' }, {}), 'pause');
   assert.equal(app.resolveShortcut({ key: ' ' }, { button: true }), null);
-  assert.equal(app.resolveShortcut({ key: 'ArrowLeft' }, {}), 'back5');
-  assert.equal(app.resolveShortcut({ key: 'ArrowLeft', shiftKey: true }, {}), 'back30');
-  assert.equal(app.resolveShortcut({ key: 'e' }, { selection: false }), 'export');
-  assert.equal(app.resolveShortcut({ key: 'e' }, { selection: true, exporting: true }), null);
-  assert.equal(app.resolveShortcut({ key: 'e' }, { selection: true }), 'export');
+  // The arrow keys belong to PTZ now (ptz.js), not to the timeline.
+  assert.equal(app.resolveShortcut({ key: 'ArrowLeft' }, {}), null);
+  assert.equal(app.resolveShortcut({ key: 'ArrowLeft', shiftKey: true }, {}), null);
+  // Only the documented set stays global; the PTZ keys are handled in ptz.js.
+  for (const key of ['e', 's', 'a', 'f', 'p', 'n', 't', 'w', 'q', 'd']) {
+    assert.equal(app.resolveShortcut({ key }, {}), null, key);
+  }
   assert.equal(app.resolveShortcut({ key: '?' , shiftKey: true }, {}), 'help');
   assert.equal(app.resolveShortcut({ key: '1' }, { typing: true }), null);
-  assert.equal(app.resolveShortcut({ key: 'f' }, {}), 'theater');
+  assert.equal(app.resolveShortcut({ key: 'j' }, { typing: true }), null);
+  assert.equal(app.resolveShortcut({ key: '1' }, {}), 'layout:1');
+  assert.equal(app.resolveShortcut({ key: '2' }, {}), 'layout:2');
+  assert.equal(app.resolveShortcut({ key: '4' }, {}), 'layout:4');
+  assert.equal(app.resolveShortcut({ key: '6' }, {}), 'layout:6');
+  assert.equal(app.resolveShortcut({ key: '3' }, {}), null);
+  assert.equal(app.resolveShortcut({ key: '5' }, {}), null);
+  assert.equal(app.resolveShortcut({ key: '+' }, {}), 'zoomIn');
+  assert.equal(app.resolveShortcut({ key: '-' }, {}), 'zoomOut');
+  assert.equal(app.resolveShortcut({ key: 'j', altKey: true }, {}), null);
   assert.equal(app.resolveShortcut({ key: 'j' }, {}), 'back5');
   assert.equal(app.resolveShortcut({ key: 'J', shiftKey: true }, {}), 'back30');
   assert.equal(app.resolveShortcut({ key: 'k' }, {}), 'pause');
@@ -381,6 +468,63 @@ test('shortcut resolution and theater mode follow the desktop rules', async () =
   app.setTheater(false);
   assert.equal(app.state.theater, false);
   assert.equal(app.timelineLanes().length, 2);
+});
+
+test('a tile can be deselected with Esc or a click on the empty grid', async () => {
+  const app = await browser();
+  const keydown = (props) => app.win.document.events.keydown.forEach((fn) => fn({
+    defaultPrevented: false, preventDefault() {}, target: {}, ...props,
+  }));
+  const pointerdown = (target) => app.win.document.events.pointerdown.forEach((fn) => fn({ target }));
+
+  // Two cameras in view: the selection may be dropped.
+  app.state.channelCount = 2;
+  app.state.tiles[1].channel = 2;
+  app.state.tiles[1].visible = true;
+  app.setActiveTile(app.state.tiles[0]);
+  assert.equal(app.state.active, 0);
+  assert.equal(app.element('tile0').classList.contains('active'), true);
+
+  // Nothing else is open, so Esc drops the selection; PTZ keys then stay quiet.
+  keydown({ key: 'Escape' });
+  assert.equal(app.state.active, null);
+  assert.equal(app.element('tile0').classList.contains('active'), false);
+
+  app.setActiveTile(app.state.tiles[0]);
+  assert.equal(app.state.active, 0);
+  // A press in the grid gap (not on a tile) drops it again.
+  pointerdown({ closest: (sel) => (sel === '.video-grid' ? {} : null) });
+  assert.equal(app.state.active, null);
+
+  // A press on a tile keeps the selection the tile's own handler sets.
+  app.setActiveTile(app.state.tiles[0]);
+  pointerdown({ closest: (sel) => (sel === '.video-grid' || sel === '.video-wrap' ? {} : null) });
+  assert.equal(app.state.active, 0);
+});
+
+test('a single camera in view always stays selected', async () => {
+  const app = await browser();
+  const keydown = (props) => app.win.document.events.keydown.forEach((fn) => fn({
+    defaultPrevented: false, preventDefault() {}, target: {}, ...props,
+  }));
+
+  app.setActiveTile(app.state.tiles[0]);
+  keydown({ key: 'Escape' });
+  assert.equal(app.state.active, 0, 'nothing to park with one camera');
+
+  // A second camera in the grid makes deselecting meaningful again.
+  app.state.channelCount = 2;
+  app.state.tiles[1].channel = 2;
+  app.state.tiles[1].visible = true;
+  keydown({ key: 'Escape' });
+  assert.equal(app.state.active, null);
+
+  // Back to one camera: the grid picks it up again (also after a layout change).
+  app.state.channelCount = 1;
+  app.state.tiles[1].channel = null;
+  app.applyLayout();
+  assert.equal(app.state.active, 0);
+  assert.equal(app.element('tile0').classList.contains('active'), true);
 });
 
 test('startup wires every tile, the ping and the status refresh', async () => {
@@ -1031,6 +1175,7 @@ test('a viewer can see active recording even without access to the disk list', a
   await app.loadStorage();
   await app.refreshActiveRecording();
   assert.match(app.element('storageStatus').textContent, /storage.forbidden/);
+  assert.equal(app.element('storageNone').classList.contains('hidden'), true, 'an unreachable API is not a missing card');
   assert.equal(app.state.recordingNow.get(1), true);
 });
 

@@ -95,11 +95,11 @@ bestätigte Sicherheitslücken.
   Queryparameter in beteiligten Logs ausblenden und Passwortfeld sowie temporäre
   Download-Aktionen nach Gebrauch zurücksetzen.
   [Export](../app/html/app.js#L2427-L2466)
-- [ ] **P2 · PTZ-Stopp ausfallsicher machen.** Schwenken/Neigen und Zoomen getrennt
-  verfolgen, damit beim Loslassen oder Verlassen der Ansicht keine aktive Achse
-  vergessen wird. Fehlgeschlagene Stopps sichtbar machen und begrenzt wiederholen;
-  ein geräteseitiges Bewegungszeitlimit nutzen, falls verfügbar.
-  [PTZ-Zustand](../app/html/ptz.js#L25-L48), [Steuerung](../app/html/ptz.js#L132-L160)
+- [x] **P2 · PTZ-Stopp ausfallsicher machen.** Erledigt (2026-11-30): Schwenken/Neigen
+  und Zoomen haben getrennte Stopp-Befehle (`stopPan`/`stopZoom`), Tastatur, Mausrad,
+  Karte und Joystick teilen sich den Zustand. Fehlgeschlagene Stopps werden weiterhin
+  nur gemeldet, nicht wiederholt; ein geräteseitiges Bewegungszeitlimit bleibt offen.
+  [PTZ-Zustand](../app/html/ptz.js#L27-L48), [Steuerung](../app/html/ptz.js#L160-L190)
 - [ ] **P3 (war P2) · MKV-Parser gegen fehlerhafte Exportdaten absichern.** Eingabe sind die eigenen Exporte der Kamera: Robustheit, kein Sicherheitsthema; Reader-Freigabe zuerst. EBML-Größen vor
   Pufferung und Allokation auf sichere Ganzzahlen, zulässige Werte und Grenzen
   des übergeordneten Elements prüfen. Größenbudgets pro Elementtyp setzen und
@@ -126,11 +126,12 @@ bestätigte Sicherheitslücken.
   Ausstieg auch ohne native Vollbild-API vorsehen, zum Auslöser zurückfokussieren
   und Transporttasten bei Tastaturfokus einblenden.
   [Theatermodus](../app/html/app.js#L3187-L3227), [Steuerleisten](../app/html/style.css#L744-L789)
-- [ ] **P2 (war P1) · PTZ und Kachelwahl auf Touch und Tastatur abstimmen.** PTZ mobil bei
-  Bedarf unter dem Pager ausklappen, statt ihn zu überdecken. Eine Kachel und
-  ihre Einzelansicht ohne Doppelklick wählbar machen und die aktive Kachel
-  kenntlich machen. PTZ per Tastatur und Assistenztechnik bedienbar machen und
-  die PTZ-Buttons im Archiv auch semantisch deaktivieren.
+- [ ] **P2 (war P1) · PTZ und Kachelwahl auf Touch und Tastatur abstimmen.** Teilweise
+  erledigt (2026-11-30): PTZ ist per Tastatur, Mausrad und USB-Joystick bedienbar,
+  eine Kachel lässt sich abwählen (ADR 0016). Offen: PTZ mobil bei Bedarf unter dem
+  Pager ausklappen, statt ihn zu überdecken, die Kachel und ihre Einzelansicht ohne
+  Doppelklick auf Touch wählen und die PTZ-Buttons im Archiv auch semantisch
+  deaktivieren.
   [Pager und PTZ](../app/html/index.html#L301-L339),
   [Kachelwahl](../app/html/app.js#L1682-L1693), [PTZ-Eingaben](../app/html/ptz.js#L150-L161)
 - [ ] **P2 · Timeline-Zoom auf Touch ermöglichen.** Der falsche Pinch-Hinweis ist in 0.5.7 entfernt. Die Hilfe nennt Pinch, der
@@ -199,6 +200,23 @@ bestätigte Sicherheitslücken.
   sichern, Streams und Polling pausieren und beim Zurückkehren kontrolliert
   wiederherstellen. Laufende Exporte und gewolltes Hintergrundaudio ausnehmen.
   [Sichtbarkeitswechsel](../app/html/app.js#L3410-L3415), [Polling](../app/html/app.js#L3485-L3489)
+
+## Hinweis auf neue Version (umgesetzt, 2026-11-30)
+
+Stand: Die App ruft beim Start höchstens einmal pro Tag
+`https://api.github.com/repos/reschcloud/microvms-acap/releases/latest` im
+Browser ab (nicht auf der Kamera), vergleicht das Tag numerisch mit `APP_VERSION`
+aus `?v=<manifest version>` und merkt sich Antwort und Zeitpunkt in
+`localStorage` (`minivms.updateLatest`, `minivms.updateChecked`). Liegt eine
+höhere Version vor, zeigt der Regler-Knopf einen Punkt und unten im
+Einstellungsblatt steht „Neue Version X verfügbar“ mit Link zur
+GitHub-Release-Seite. Der Abruf läuft ohne Credentials und ohne Referrer; ohne
+Internet, bei CORS-Sperre oder Rate-Limit bleibt es still. Ein lokaler Build
+ohne `?v=` prüft nicht. Kein Auto-Update; die Installation bleibt bei Axis Apps.
+
+Offen: auf einer Kamera ohne Internetzugang erscheint der Hinweis nie – bewusst
+so, ein Proxy über VAPIX wäre eine eigene Entscheidung. Ein „jetzt prüfen“-Knopf
+fehlt; er würde nur bei Bedarf nachgerüstet.
 
 ## Zeitanzeige (umgesetzt in 0.5.7)
 

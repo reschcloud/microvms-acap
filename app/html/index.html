@@ -42,6 +42,7 @@
     <symbol id="ic-speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-speaker-off" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-ptz" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2l3 3.5H9zM12 22l-3-3.5h6zM2 12l3.5-3v6zM22 12l-3.5 3V9z"/></symbol>
+    <symbol id="ic-warning" viewBox="0 0 24 24"><path d="M12 3.5L22.5 21h-21z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 9.5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.1" fill="currentColor"/></symbol>
     <symbol id="ic-chevron-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-chevron-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -70,6 +71,8 @@
       </button>
       <button id="btnInspector" class="icon-button" type="button" aria-expanded="false" data-i18n-title="inspector.show">
         <svg class="icon"><use href="#ic-sliders"/></svg>
+        <span id="pingWarnTop" class="ping-warn warn-badge hidden" aria-hidden="true"><svg class="icon"><use href="#ic-warning"/></svg></span>
+        <span id="updateDot" class="update-badge hidden" aria-hidden="true"></span>
       </button>
     </div>
   </header>
@@ -322,6 +325,7 @@
       <div id="ptzCard" class="card ptz-card hidden">
         <div class="card-title" data-i18n="ptz.title"></div>
         <div id="ptzHint" class="muted"></div>
+        <div class="muted" data-i18n="ptz.keyboard"></div>
         <div class="ptz-main">
           <div id="ptzPad" class="ptz-pad">
             <button data-dir="-1,1" data-i18n-title="ptz.dir.ul">↖</button>
@@ -494,6 +498,10 @@
             <span id="storageUsed" class="storage-used"></span>
           </div>
           <div id="storageBar" class="storage-bar" role="img"><span id="storageFill"></span></div>
+          <div id="storageNone" class="storage-none hidden">
+            <svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg>
+            <span data-i18n="storage.noCard">Keine SD-Karte erkannt</span>
+          </div>
           <div id="storageStatus" class="storage muted"></div>
         </div>
       </section>
@@ -507,9 +515,12 @@
       </button>
       <section class="setting">
         <div class="setting-title"><span data-i18n="settings.streamInfo">Diagnose</span> <span class="muted" data-i18n="info.hint">Stream-Werte im Bild, Verbindung und Auslastung</span></div>
-        <div id="streamInfoSeg" class="segmented wide" role="group">
-          <button type="button" data-info="off" aria-pressed="true" data-i18n="info.off">Aus</button>
-          <button type="button" data-info="on" aria-pressed="false" data-i18n="info.on">An</button>
+        <div class="diag-switch-row">
+          <div id="streamInfoSeg" class="segmented wide" role="group">
+            <button type="button" data-info="off" aria-pressed="true" data-i18n="info.off">Aus</button>
+            <button type="button" data-info="on" aria-pressed="false" data-i18n="info.on">An</button>
+          </div>
+          <span id="pingWarnDiag" class="ping-warn hidden" role="img"><svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg></span>
         </div>
       </section>
       <div id="diagDetails" class="diag-details hidden">
@@ -517,7 +528,10 @@
         <div class="setting-title"><span data-i18n="settings.connection">Verbindung</span> <span class="muted" data-i18n="net.window">letzte 3 Minuten</span></div>
         <div id="netStatus" class="net-graphs" data-i18n-title="net.title">
           <div class="net-graph">
-            <span id="netPing" data-i18n="net.ping.none">Ping –</span>
+            <span class="net-value">
+              <span id="netPing" data-i18n="net.ping.none">Ping –</span>
+              <span id="pingWarn" class="ping-warn hidden" role="img"><svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg></span>
+            </span>
             <svg id="netPingGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
           </div>
           <div class="net-graph">
@@ -548,6 +562,11 @@
         </div>
       </section>
       </div>
+      <div id="updateNote" class="update-note hidden">
+        <span class="update-dot" aria-hidden="true"></span>
+        <span id="updateText"></span>
+        <a id="updateLink" href="https://github.com/reschcloud/microvms-acap/releases" target="_blank" rel="noopener" data-i18n="update.notes">Release Notes</a>
+      </div>
       <footer class="about">
         <span id="appVersion">Micro VMS</span>
         <a href="https://github.com/reschcloud/microvms-acap" target="_blank" rel="noopener" data-i18n="about.source">Quellcode auf GitHub</a>
@@ -569,28 +588,27 @@
         <p><kbd>K</kbd> <kbd>Space</kbd> <span data-i18n="help.pause">Pause / Weiter</span></p>
         <p><kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step5">5 s zurück / vor</span></p>
         <p><kbd>Shift</kbd> <kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step30">30 s zurück / vor</span></p>
-        <p><kbd>P</kbd> <kbd>N</kbd> <span data-i18n="help.clip">vorheriger / nächster Clip</span></p>
-        <p><kbd>←</kbd> <kbd>→</kbd> <span data-i18n="help.arrows">wie J / L</span></p>
       </section>
       <section>
         <div class="setting-title" data-i18n="help.view">Ansicht</div>
         <p><kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <span data-i18n="help.layout">Raster</span></p>
-        <p><kbd>A</kbd> <span data-i18n="help.auto">Auto-Layout</span></p>
-        <p><kbd>F</kbd> <span data-i18n="help.theater">Vollbild</span></p>
         <p><kbd>+</kbd> <kbd>−</kbd> <span data-i18n="help.zoom">Timeline zoomen</span></p>
+        <p><kbd>Esc</kbd> <span data-i18n="help.deselect">Schließen, sonst Kachel abwählen</span></p>
+        <p><kbd>?</kbd> <span data-i18n="help.openHelp">Diese Hilfe</span></p>
       </section>
       <section>
-        <div class="setting-title" data-i18n="help.export">Sichern</div>
-        <p><kbd>E</kbd> <span data-i18n="help.exportSelection">Auswahl exportieren</span></p>
-        <p><kbd>Esc</kbd> <span data-i18n="help.close">Schließen / Auswahl löschen</span></p>
-        <p><kbd>?</kbd> <span data-i18n="help.openHelp">Diese Hilfe</span></p>
+        <div class="setting-title" data-i18n="help.ptz">PTZ</div>
+        <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <span data-i18n="help.ptzPan">Schwenken auf der gewählten Kachel</span></p>
+        <p><kbd>Q</kbd> <kbd>E</kbd> <span data-i18n="help.ptzZoom">Zoom aus / ein</span></p>
+        <p data-i18n="help.ptzWheel">Mausrad im Bild: auf die Stelle zoomen</p>
+        <p data-i18n="help.ptzJoystick">USB-Joystick oder Gamepad: Stock schwenkt, Drehgriff zoomt</p>
+        <p data-i18n="help.gesturePtz">Rahmen im Bild ziehen (Steuerung offen): auf diese Fläche zoomen</p>
       </section>
       <section>
         <div class="setting-title" data-i18n="help.gestures">Maus und Touch</div>
         <p data-i18n="help.gestureRuler">Im Zeitlineal ziehen: Bereich wählen</p>
         <p data-i18n="help.gestureLane">In einer Spur ziehen: verschieben</p>
-        <p data-i18n="help.gestureWheel">Mausrad / Pinch: zoomen</p>
-        <p data-i18n="help.gesturePtz">Alt+Pfeile: PTZ auf der aktiven Live-Kachel</p>
+        <p data-i18n="help.gestureWheel">Mausrad in der Timeline: zoomen</p>
       </section>
     </div>
   </dialog>

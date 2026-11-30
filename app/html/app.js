@@ -131,7 +131,7 @@
    * so only that one streams there (data, battery, camera connections).
    */
   const visibleTiles = () => state.tiles.filter((tile) => tile.visible && tile.channel != null
-    && (!onPhone() || tile.id === state.active)
+    && (!onPhone() || tile.id === (state.active ?? activeTile().id))
     && (state.zoomTile == null || tile.id === state.zoomTile));
   const tileId = (tile, name) => (tile.id === 0 ? name : name + (tile.id + 1));
 
@@ -325,10 +325,11 @@
       }
     }
 
-    const active = state.tiles[state.active];
-    if (!active || !active.visible) {
+    const active = state.active == null ? null : state.tiles[state.active];
+    if (state.active != null && (!active || !active.visible)) {
       setActiveTile(state.tiles.find((tile) => tile.visible) || state.tiles[0]);
     }
+    keepSoleCameraSelected();
     state.tiles.forEach((tile) => {
       tile.el.classList.toggle('active', tile.id === state.active);
       renderTileMenu(tile);
@@ -733,6 +734,7 @@
       refreshRecordings();
       refreshActiveRecording();   // every visible channel shows its own recording dot
     }
+    keepSoleCameraSelected();
   }
 
   /** Legacy entry point: change the channel of the active tile. */
@@ -1931,6 +1933,41 @@
     }
   }
 
+  /**
+   * The only camera in view (respecting a zoomed tile). With just one there is
+   * nothing to park: it stays selected, so PTZ keys always have a target.
+   */
+  function soleCameraTile() {
+    const shown = state.tiles.filter((tile) => tile.visible && tile.channel != null
+      && (state.zoomTile == null || tile.id === state.zoomTile));
+    return shown.length === 1 ? shown[0] : null;
+  }
+
+  function keepSoleCameraSelected() {
+    if (state.active != null || onPhone()) return;
+    const sole = soleCameraTile();
+    if (sole) setActiveTile(sole);
+  }
+
+  /**
+   * No tile selected: no highlight, no channel, and the PTZ keys / joystick
+   * stay silent until a tile is picked again. Phones always keep one tile.
+   */
+  function clearTileSelection() {
+    // Phones show one tile at a time; there is always a selected tile to page to.
+    if (state.active == null || onPhone()) return;
+    // A single camera in view cannot be deselected (see ADR 0016).
+    const sole = soleCameraTile();
+    if (sole) { setActiveTile(sole); return; }
+    const prev = activeTile().channel;
+    state.active = null;
+    state.tiles.forEach((tile) => tile.el.classList.remove('active'));
+    renderPager();
+    renderSourceChoices();
+    updateModeUi(activeTile());
+    document.dispatchEvent(new CustomEvent('microvms:channel', { detail: { channel: null, previous: prev } }));
+  }
+
   let announcedMode;
   function updateModeUi(tile = activeTile()) {
     updateTileBadge(tile);
@@ -2034,7 +2071,7 @@
       };
     });
     let shown = lanes;
-    if (state.theater) {
+    if (state.theater && state.active != null) {
       const active = activeTile().channel;
       const focused = lanes.filter((lane) => lane.channel === active);
       if (focused.length) shown = focused;
@@ -3004,6 +3041,7 @@
     });
     updateStreamInfo();
     if (on) { updateDeviceLoad(); updatePing(); }
+    else setPingWarning(null);       // no measurement, no stale warning
   }
 
   // ---- Camera load (diagnostics) ---------------------------------------------
@@ -3095,6 +3133,21 @@
    */
   const NET_WINDOW = 3 * MIN;
   const netHistory = { ping: [], rate: [], cpu: [], mem: [] };
+  const PING_WARN_MS = 250;
+
+  /** Slow connection: mark the settings icon, the diagnostics switch and the ping value. */
+  function setPingWarning(ms) {
+    const slow = ms != null && ms > PING_WARN_MS;
+    const text = slow ? t('net.slow', { ms }) : '';
+    for (const id of ['pingWarnTop', 'pingWarnDiag', 'pingWarn']) {
+      const el = $(id);
+      if (!el) continue;
+      el.classList.toggle('hidden', !slow);
+      if (!slow) continue;
+      el.title = text;
+      el.setAttribute('aria-label', text);
+    }
+  }
 
   function recordNet(kind, value, now = Date.now()) {
     const list = netHistory[kind];
@@ -3151,6 +3204,7 @@
     }
     el.textContent = ms == null ? t('net.ping.none') : t('net.ping', { ms });
     recordNet('ping', ms);
+    setPingWarning(ms);
   }
 
   // ------------------------------------------------------------ Status
@@ -3303,10 +3357,28 @@
     const fill = $('storageFill');
     const lock = $('storageLock');
     const lockIcon = $('storageLockIcon');
-    const disk = state.disks?.find((d) => d.id === 'SD_DISK')
+    const bar = $('storageBar');
+    const none = $('storageNone');
+    const sd = state.disks?.find((d) => d.id === 'SD_DISK');
+    // A present SD card wins; otherwise a working disk, then whatever was listed.
+    const disk = (sd && sd.status !== 'disconnected' ? sd : null)
       || state.disks?.find((d) => d.status === 'ok')
       || state.disks?.[0];
-    $('storageBar')?.classList.toggle('hidden', !disk);
+    // No SD card in the slot (reported as disconnected) or no disk at all:
+    // a notice replaces the lock and the fill meter.
+    const noCard = state.storageState === 'ready'
+      && (!disk || (disk.id === 'SD_DISK' && disk.status === 'disconnected'));
+    none?.classList.toggle('hidden', !noCard);
+    bar?.classList.toggle('hidden', noCard || !disk);
+    if (noCard) {
+      nameEl.textContent = disk ? diskName(disk.id) : t('storage.sd');
+      usedEl.textContent = '';
+      fill.style.width = '0%';
+      fill.classList.remove('warn', 'critical');
+      lock.classList.add('hidden');
+      $('storageStatus').textContent = '';
+      return;
+    }
     if (!disk) {
       nameEl.textContent = t('storage.none');
       usedEl.textContent = '';
@@ -3499,7 +3571,7 @@
   setInspectorPinned(inspectorPinned);
 
   const toggleInspector = () => setInspector(!$('inspector').classList.contains('open'));
-  $('btnInspector').addEventListener('click', toggleInspector);
+  $('btnInspector').addEventListener('click', () => { toggleInspector(); checkForUpdate(); });
   $('btnInspectorClose').addEventListener('click', () => setInspector(false));
   document.addEventListener?.('pointerdown', (ev) => {
     // An open tile menu closes on any press outside of it.
@@ -3509,6 +3581,8 @@
     }
     if (ev.target.closest?.('.channel-picker')) return;
     state.tiles.forEach((tile) => hideChannelPicker(tile));
+    // A press on the empty grid (not on a tile) drops the tile selection.
+    if (ev.target.closest?.('.video-grid') && !ev.target.closest('.video-wrap')) clearTileSelection();
   });
   // Settings are secondary: the sheet stays closed until it is asked for.
   setInspector(store.get('inspector') === '1');
@@ -3612,6 +3686,10 @@
 
   // ------------------------------------------------------------ Shortcuts
 
+  /**
+   * Global shortcuts only. PTZ keys (W A S D, arrows, Q / E) belong to the
+   * selected PTZ tile and live in ptz.js, so they cannot collide here.
+   */
   function resolveShortcut(ev, context = {}) {
     const key = ev.key;
     if (context.typing || context.dialog || ev.altKey || ev.ctrlKey || ev.metaKey) return null;
@@ -3623,15 +3701,6 @@
     if (key === 'j' || key === 'J') return ev.shiftKey ? 'back30' : 'back5';
     if (key === 'k' || key === 'K') return 'pause';
     if (key === 'l' || key === 'L') return ev.shiftKey ? 'forward30' : 'forward5';
-    if (key === 'p' || key === 'P') return 'prevClip';
-    if (key === 'n' || key === 'N') return 'nextClip';
-    if (key === 'f' || key === 'F') return 'theater';
-    if (key === 's' || key === 'S') return 'snapshot';
-    if (key === 'e' || key === 'E') return context.exporting ? null : 'export';
-    if (key === 'a' || key === 'A') return 'layout:auto';
-    if (key === 't' || key === 'T') return 'today';
-    if (key === 'ArrowLeft') return ev.shiftKey ? 'back30' : 'back5';
-    if (key === 'ArrowRight') return ev.shiftKey ? 'forward30' : 'forward5';
     if (key === '+' || key === '=') return 'zoomIn';
     if (key === '-') return 'zoomOut';
     if (/^[1246]$/.test(key)) return `layout:${key}`;
@@ -3644,7 +3713,9 @@
     if ($('helpDialog')?.open) { closeHelp(); return; }
     if ($('inspector').classList.contains('open')) { setInspector(false); return; }
     if (state.selectMode) { setSelectMode(false); return; }
-    if (state.theater) { setTheater(false); }
+    if (state.theater) { setTheater(false); return; }
+    // Nothing left to close: drop the tile selection, so the PTZ keys go quiet.
+    clearTileSelection();
   }
 
   document.addEventListener?.('keydown', (ev) => {
@@ -3656,8 +3727,6 @@
       typing,
       button: target?.tagName === 'BUTTON' || target?.tagName === 'SUMMARY',
       dialog: Boolean($('helpDialog')?.open),
-      selection: selectionActive(),
-      exporting: Boolean(exportAbort),
     });
     if (!action) return;
     if (action === 'escape') { ev.preventDefault(); handleEscape(); return; }
@@ -3670,12 +3739,6 @@
       case 'back30': skipBackAll(SKIP); break;
       case 'forward5': skipForwardAll(SKIP_SHORT); break;
       case 'forward30': skipForwardAll(SKIP); break;
-      case 'prevClip': stepClip(-1); break;
-      case 'nextClip': stepClip(1); break;
-      case 'snapshot': takeSnapshot(); break;
-      case 'export': exportButton(); break;
-      case 'theater': setTheater(!state.theater); break;
-      case 'today': showDay(startOfDay(Date.now())); break;
       case 'zoomIn': zoom(0.8, currentWall()); break;
       case 'zoomOut': zoom(1.25, currentWall()); break;
       default:
@@ -3760,6 +3823,75 @@
   setStreamInfo(streamInfoOn);
   $('appVersion').textContent = APP_VERSION ? `Micro VMS ${APP_VERSION}` : 'Micro VMS';
 
+  // ------------------------------------------------------------ Update hint
+
+  const UPDATE_API = 'https://api.github.com/repos/reschcloud/microvms-acap/releases/latest';
+  const UPDATE_INTERVAL = 24 * 60 * 60 * 1000;
+
+  const versionParts = (v) => String(v || '').replace(/^v/i, '').split(/[.\-+]/)
+    .map((part) => parseInt(part, 10)).filter(Number.isFinite);
+
+  /** -1 / 0 / 1; numeric per part, so 0.10 is newer than 0.9. */
+  function compareVersions(a, b) {
+    const pa = versionParts(a);
+    const pb = versionParts(b);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const diff = (pa[i] || 0) - (pb[i] || 0);
+      if (diff) return diff < 0 ? -1 : 1;
+    }
+    return 0;
+  }
+
+  /** The dot on the settings button and the note at the bottom of the sheet. */
+  function renderUpdate(info, current = APP_VERSION) {
+    const newer = Boolean(info && current && info.version && compareVersions(info.version, current) > 0);
+    $('updateDot')?.classList.toggle('hidden', !newer);
+    const note = $('updateNote');
+    if (!note) return;
+    note.classList.toggle('hidden', !newer);
+    if (!newer) return;
+    $('updateText').textContent = t('update.available', { version: info.version });
+    const link = $('updateLink');
+    if (link) link.href = info.url || 'https://github.com/reschcloud/microvms-acap/releases';
+  }
+
+  /**
+   * Checks GitHub at most once per day (the camera itself may have no internet;
+   * the browser asks). Failures and missing permissions stay silent.
+   */
+  async function checkForUpdate(current = APP_VERSION) {
+    if (!current) return;             // local build without ?v=: nothing to compare
+    if (Date.now() - (Number(store.get('updateChecked')) || 0) < UPDATE_INTERVAL) return;
+    store.set('updateChecked', String(Date.now()));
+    try {
+      const res = await fetch(UPDATE_API, {
+        headers: { Accept: 'application/vnd.github+json' },
+        cache: 'no-store',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+      });
+      if (!res.ok) return;
+      const release = await res.json();
+      const info = {
+        version: String(release.tag_name || '').replace(/^v/i, ''),
+        url: release.html_url || '',
+      };
+      if (!versionParts(info.version).length) return;
+      store.set('updateLatest', JSON.stringify(info));
+      renderUpdate(info, current);
+    } catch (e) { /* offline, blocked or rate-limited: no hint */ }
+  }
+
+  function loadUpdateHint() {
+    try {
+      const cached = JSON.parse(store.get('updateLatest') || 'null');
+      if (cached?.version) renderUpdate(cached);
+    } catch (e) { /* ignore a broken cache */ }
+    checkForUpdate();
+  }
+
+  loadUpdateHint();
+
   setInterval(() => {
     // One clock for all tiles (the shared time); tiles that differ keep their own.
     const tiles = visibleTiles();
@@ -3807,8 +3939,9 @@
   window.MicroVms = {
     toast,
     mode: () => announcedMode,
-    channel: () => activeTile().channel,
-    activeVideo: () => activeTile().video,
+    channel: () => (state.active == null ? null : activeTile().channel),
+    selected: () => state.active != null,
+    activeVideo: () => (state.active == null ? null : activeTile().video),
     videos: () => state.tiles.map((tile) => tile.video),
     activeTile: () => state.active,
     tiles: () => state.tiles.map((tile) => ({ index: tile.id, channel: tile.channel, visible: tile.visible })),
@@ -3862,15 +3995,18 @@
         }
       });
       state.tiles.forEach((tile) => renderTileMenu(tile));
-      const active = state.tiles[session.active];
-      if (active && active.visible) setActiveTile(active);
+      if (session.active === null) clearTileSelection();
+      else {
+        const active = state.tiles[session.active];
+        if (active && active.visible) setActiveTile(active);
+      }
       if (Number.isFinite(session.selStart) && Number.isFinite(session.selEnd) && session.selEnd > session.selStart) {
         state.selStart = session.selStart;
         state.selEnd = session.selEnd;
         syncSelectionInputs();
       }
     }
-    document.dispatchEvent(new CustomEvent('microvms:channel', { detail: { channel: activeTile().channel, previous: null } }));
+    document.dispatchEvent(new CustomEvent('microvms:channel', { detail: { channel: state.active == null ? null : activeTile().channel, previous: null } }));
     if (!activeTile().intent) goLiveAll();
     await loadRecordingSources();
     refreshRecordings();

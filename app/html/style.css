@@ -162,6 +162,7 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
 .pill.export:hover { background: #ffe043; }
 
 .icon-button {
+  position: relative;
   width: var(--control);
   height: var(--control);
   padding: 0;
@@ -267,9 +268,10 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
   min-height: 0;
   width: 100%;
   height: 100%;
-  border-radius: var(--radius);
+  /* No rounding: rounded corners would clip pixels of the stream. */
+  border-radius: 0;
 }
-.video-wrap video { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: var(--radius); background: #000; }
+.video-wrap video { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 0; background: #000; }
 .video-wrap.empty video { visibility: hidden; }
 /* An empty slot only offers its channel button (its tab keeps the row aligned). */
 .video-wrap.empty .clock, .video-wrap.empty .tile-tools { display: none; }
@@ -525,7 +527,7 @@ body.theater .shared-clock { display: none; }
 .round.main .icon { width: 26px; height: 26px; }
 
 .mode-seg button { gap: 8px; }
-.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
+.live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
 
 #sourceChoices { margin-top: var(--gap); max-height: 14rem; overflow: auto; flex: none; }
 .choice-list { display: flex; flex-direction: column; gap: 6px; }
@@ -660,6 +662,14 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .setting-title .muted { font-weight: 400; }
 .net-graphs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-variant-numeric: tabular-nums; }
 .net-graph { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.net-value { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+/* Slow connection: the warning mark sits at the settings icon, the switch and the ping value. */
+.ping-warn { display: inline-flex; align-items: center; color: var(--triggered); }
+.ping-warn .icon { width: 14px; height: 14px; }
+.warn-badge { position: absolute; top: -3px; right: -3px; pointer-events: none; }
+.warn-badge .icon { width: 13px; height: 13px; }
+.diag-switch-row { display: flex; align-items: center; gap: 8px; }
+.diag-switch-row .segmented { flex: 1; }
 /* Small history graphs: quiet, they support the numbers above them. */
 .spark { display: block; width: 100%; height: 40px; border-radius: 8px; background: var(--surface-2); clip-path: inset(0 round 8px); }
 .spark-line { fill: none; stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.25; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -670,6 +680,12 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .about { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); }
 .about a { color: var(--accent); text-decoration: none; }
 .about a:hover { text-decoration: underline; }
+/* Update hint: a dot on the settings button, the note at the bottom of the sheet. */
+.update-badge { position: absolute; bottom: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); pointer-events: none; }
+.update-note { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 10px 12px; border-radius: var(--radius-s); background: var(--surface-2); }
+.update-note .update-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.update-note a { color: var(--accent); text-decoration: none; }
+.update-note a:hover { text-decoration: underline; }
 #deviceLoadData { display: flex; flex-direction: column; gap: 12px; }
 .row-button { justify-content: flex-start; width: 100%; }
 .setting:has(#deviceInfo:empty) { display: none; }
@@ -681,6 +697,8 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .storage-card { display: flex; flex-direction: column; gap: 10px; }
 .storage-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .storage-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.storage-none { display: flex; align-items: center; gap: 8px; color: var(--triggered); }
+.storage-none .icon { width: 16px; height: 16px; }
 .storage-lock { display: inline-flex; color: var(--muted); }
 .storage-lock .icon { width: 18px; height: 18px; }
 .storage-lock.encrypted { color: var(--ok); }
@@ -710,9 +728,21 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .ptz-pad button, .ptz-zoom button { padding: 0; touch-action: none; }
 .ptz-zoom { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .ptz-zoom button { width: var(--control); }
-button.pressed { background: var(--accent); color: var(--on-accent); }
+/* PTZ indicators: only a ring and glow, the button itself stays unchanged.
+   ptz.js keeps the class on while inputs arrive and drops it 500 ms after the last one. */
+.ptz-lit { --ptz-ring: var(--accent); box-shadow: 0 0 0 2px var(--ptz-ring), 0 0 12px 2px var(--ptz-ring); }
+/* On a selected tile (and on the open PTZ button) the tab is blue: use the tab's
+   text colour for the ring, so the indicator stays visible on blue. */
+.video-grid:not(.layout-1) .video-wrap.active .tile-icon.ptz-lit,
+.tile-icon.ptz-lit[aria-expanded="true"] { --ptz-ring: var(--on-accent); }
+.tile-icon, #ptzPad button, #ptzZoomRow button {
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    transform var(--dur) var(--ease), opacity var(--dur), box-shadow 300ms var(--ease);
+}
 #ptzSpeed { width: 100%; }
-video.ptz-active { cursor: crosshair; }
+video.ptz-active { cursor: crosshair; touch-action: none; }
+/* Frame dragged in the picture for the PTZ area zoom. */
+.ptz-frame { position: fixed; z-index: 40; pointer-events: none; border: 2px solid var(--accent); border-radius: 2px; }
 
 /* ---------------------------------------------------------------- Layers */
 
@@ -781,7 +811,6 @@ body.theater .layout { display: block; height: 100vh; padding: 0; }
    the fullscreen timeline keeps its slim height in live and archive. */
 body.theater .viewer { height: 100vh; padding-bottom: 72px; }
 body.theater .video-grid { height: 100%; gap: 2px; }
-body.theater .video-wrap, body.theater .video-wrap video { border-radius: 0; }
 body.theater .timeline-panel {
   position: fixed;
   z-index: 56;                /* its hover tooltip stays above the transport bar */
