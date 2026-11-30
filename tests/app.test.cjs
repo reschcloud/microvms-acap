@@ -2189,6 +2189,31 @@ test('the timeline moves on before the playhead leaves it', async () => {
   assert.equal(app.state.viewStart, away);
 });
 
+test('a playhead outside the view gets an end chevron that jumps to its day', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  // Playback on a day before the shown one: the playhead is off the left edge.
+  tile.mode = 'paused';
+  tile.pausedAt = fixtureTime - 2 * 86400000;
+  app.setView(fixtureTime, fixtureTime + 3600000, { fetch: false });
+  app.draw();
+  assert.equal(app.element('tlJumpLeft').classList.contains('hidden'), false);
+  assert.equal(app.element('tlJumpRight').classList.contains('hidden'), true);
+
+  app.element('tlJumpLeft').events.click();
+  const day = new Date(tile.pausedAt);
+  day.setHours(0, 0, 0, 0);
+  assert.equal(app.state.viewStart, day.getTime(), 'the view shows the playhead day');
+  assert.equal(app.element('tlJumpLeft').classList.contains('hidden'), true);
+
+  // The other end works the same way when the playhead is in the future of the view.
+  tile.pausedAt = fixtureTime + 3 * 86400000;
+  app.setView(fixtureTime, fixtureTime + 3600000, { fetch: false });
+  app.draw();
+  assert.equal(app.element('tlJumpRight').classList.contains('hidden'), false);
+  assert.equal(app.element('tlJumpLeft').classList.contains('hidden'), true);
+});
+
 test('previous / next clip jump to clip starts on the shared clock', async () => {
   const app = await browser();
   const t0 = fixtureTime;

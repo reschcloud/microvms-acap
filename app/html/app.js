@@ -2286,6 +2286,17 @@
   /** Time under the playhead: the shared clock, also for a tile waiting for footage. */
   const playheadTime = () => (activeTile().waitingFor ? sharedClockTime() : currentWall());
 
+  /**
+   * The playhead is outside the shown period (e.g. after picking another day):
+   * an animated chevron at that end of the timeline jumps to the playhead's day.
+   */
+  function updateJumpHints() {
+    const time = state.scrubTime ?? playheadTime();
+    const known = Number.isFinite(time);
+    $('tlJumpLeft')?.classList.toggle('hidden', !known || time >= state.viewStart);
+    $('tlJumpRight')?.classList.toggle('hidden', !known || time < state.viewEnd);
+  }
+
   /** Darkness of the local night: 0 at 14:00, 1 at 02:00 (smooth cosine). */
   function nightness(ms) {
     const d = new Date(ms);
@@ -2444,6 +2455,7 @@
       ctx.fillStyle = ctx.strokeStyle;
       ctx.beginPath(); ctx.moveTo(xp - 6, top - 2); ctx.lineTo(xp + 6, top - 2); ctx.lineTo(xp, top + 5); ctx.fill();
     }
+    updateJumpHints();
   }
 
   function setView(start, end, { fetch = true } = {}) {
@@ -3854,6 +3866,12 @@
   $('btnPrevDay').addEventListener('click', () => stepDay(-1));
   $('btnNextDay').addEventListener('click', () => stepDay(1));
   $('btnToday').addEventListener('click', () => showDay(startOfDay(nowCamera())));
+  for (const id of ['tlJumpLeft', 'tlJumpRight']) {
+    $(id)?.addEventListener('click', () => {
+      const time = state.scrubTime ?? playheadTime();
+      if (Number.isFinite(time)) showDay(startOfDay(time));
+    });
+  }
   $('btnZoomIn').addEventListener('click', () => zoom(0.5, state.mode === 'live' ? null : currentWall()));
   $('btnZoomOut').addEventListener('click', () => zoom(2));
 
