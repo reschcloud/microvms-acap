@@ -525,6 +525,12 @@ body.theater .shared-clock { display: none; }
 .round.main { width: 56px; height: 56px; background: var(--text); color: var(--bg); }
 .round.main:hover { background: var(--muted); }
 .round.main .icon { width: 26px; height: 26px; }
+/* A keyboard shortcut flashes the transport button it stands for. */
+@keyframes key-flash {
+  0%   { box-shadow: 0 0 0 3px var(--accent), 0 0 14px 2px var(--accent); }
+  100% { box-shadow: 0 0 0 3px transparent, 0 0 14px 2px transparent; }
+}
+.key-flash { animation: key-flash 400ms var(--ease); }
 
 .mode-seg button { gap: 8px; }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }

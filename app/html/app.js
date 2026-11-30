@@ -189,6 +189,14 @@
     const d = new Date(ms);
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
   }
+  /** Camera host for file names: the network hostname, else the address in the browser. */
+  function hostLabel() {
+    const raw = state.device.hostname
+      || (typeof location !== 'undefined' && location.hostname)
+      || '';
+    const clean = String(raw).replace(/[^\w.-]+/g, '_').replace(/^[-_.]+|[-_.]+$/g, '');
+    return clean || 'camera';
+  }
   function toLocalInput(ms) {
     const d = new Date(ms);
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
@@ -2579,7 +2587,7 @@
     if (!frame) { toast(t('ctl.snapshot.none'), true); return; }
     const at = currentWall(tile);
     const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-    const name = `snapshot${suffix}_${fmtStamp(at)}.jpg`;
+    const name = `${hostLabel()}_snapshot${suffix}_${fmtStamp(at)}.jpg`;
     const url = frame.toBlob
       ? null
       : frame.toDataURL('image/jpeg', 0.95);
@@ -2889,7 +2897,7 @@
     }
     if (usePw && !includeAudio) { toast(t('exp.audio.zip'), true); return; }
 
-    const name = ($('expName').value.trim() || 'export').replace(/[^\w.-]+/g, '_');
+    const name = [hostLabel(), ($('expName').value.trim() || 'export').replace(/[^\w.-]+/g, '_')].join('_');
     const request = new AbortController();
     const { signal } = request;
     exportAbort = request;
@@ -3504,7 +3512,7 @@
       const p = new URLSearchParams({ camera: String(tile.channel) });
       if (tile.resolution) p.set('resolution', tile.resolution);
       const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-      download(`/axis-cgi/jpg/image.cgi?${p}`, `snapshot${suffix}_${fmtStamp(Date.now())}.jpg`);
+      download(`/axis-cgi/jpg/image.cgi?${p}`, `${hostLabel()}_snapshot${suffix}_${fmtStamp(Date.now())}.jpg`);
       return;
     }
     snapshotFromTile(tile);
@@ -3748,20 +3756,41 @@
     ev.preventDefault();
     resetTheaterIdle();
     // Playback keys do nothing while the timeline knows of no footage, matching
-    // the grayed transport buttons.
+    // the grayed transport buttons; they flash the button they stand for.
     const canPlay = state.hasRecordings !== false;
     switch (action) {
-      case 'pause': if (canPlay) togglePauseAll(); break;
-      case 'back5': if (canPlay) skipBackAll(SKIP_SHORT); break;
-      case 'back30': if (canPlay) skipBackAll(SKIP); break;
-      case 'forward5': if (canPlay) skipForwardAll(SKIP_SHORT); break;
-      case 'forward30': if (canPlay) skipForwardAll(SKIP); break;
+      case 'pause':
+        if (canPlay) { flashControl('btnPause'); togglePauseAll(); }
+        break;
+      case 'back5':
+        if (canPlay) { flashControl('btnBack5'); skipBackAll(SKIP_SHORT); }
+        break;
+      case 'back30':
+        if (canPlay) { flashControl('btnBack'); skipBackAll(SKIP); }
+        break;
+      case 'forward5':
+        if (canPlay) { flashControl('btnFwd'); skipForwardAll(SKIP_SHORT); }
+        break;
+      case 'forward30':
+        if (canPlay) { flashControl('btnFwd'); skipForwardAll(SKIP); }
+        break;
       case 'zoomIn': zoom(0.8, currentWall()); break;
       case 'zoomOut': zoom(1.25, currentWall()); break;
       default:
         if (action.startsWith('layout:')) setLayout(action.slice(7));
     }
   });
+
+  /** A shortcut flashes the button it stands for; no layout or state change. */
+  function flashControl(id) {
+    const el = $(id);
+    if (!el) return;
+    el.classList.remove('key-flash');
+    void el.offsetWidth;             // restart a running pulse
+    el.classList.add('key-flash');
+    clearTimeout(el.flashTimer);
+    el.flashTimer = setTimeout(() => el.classList.remove('key-flash'), 400);
+  }
 
   // ------------------------------------------------------------ Tooltips
 

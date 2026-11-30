@@ -42,7 +42,7 @@ function deferred() {
 }
 
 async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false } = {}) {
-  const nodes = new Map(), requests = [], messages = [], downloads = [], intervals = [];
+  const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [];
   const local = new Map();
   const rectangles = [];
   const canvasContext = new Proxy({}, { get: (ctx, key) => ctx[key] ?? (() => {}) });
@@ -75,7 +75,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
     getElementById: element, querySelectorAll: () => [], dispatchEvent() {},
     addEventListener(type, fn) { (docEvents[type] ||= []).push(fn); },
     events: docEvents,
-    createElement: (tag) => tag === 'a' ? { click() { downloads.push(this.href); }, remove() {} } : element(Symbol(tag)),
+    createElement: (tag) => tag === 'a' ? { click() { downloads.push(this.href); if (this.download) names.push(this.download); }, remove() {} } : element(Symbol(tag)),
     body: { appendChild() {} },
   };
   const defaults = (url) => {
@@ -117,7 +117,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   vm.runInNewContext(source, context);
   await tick();
   requests.length = 0;
-  return { ...context.testApp, element, requests, messages, downloads, rectangles, local, intervals, win: context,
+  return { ...context.testApp, element, requests, messages, downloads, names, rectangles, local, intervals, win: context,
     route(fn) { handler = (url, opts) => fn(url, opts) ?? defaults(url); },
     options(value) { options = value; },
   };
@@ -244,6 +244,7 @@ test('export checkboxes beside the lanes choose the channels and start all on', 
 
 test('multi-channel export writes one file per selected channel and keeps links for the rest', async () => {
   const app = await browser();
+  app.state.device.hostname = 'axis-1.lab';
   app.state.channelCount = 2;
   app.state.channels = [{ camera: 1 }, { camera: 2 }];
   app.state.sourceCatalog = ['1', '2'];
@@ -257,6 +258,8 @@ test('multi-channel export writes one file per selected channel and keeps links 
   assert.equal(app.downloads.length, 1);
   assert.match(app.downloads[0], /recordingid=one/);
   assert.match(app.downloads[0], /_ch1/);
+  // Every export carries the camera host in its file name.
+  assert.match(decodeURIComponent(app.downloads[0]), /filename=axis-1\.lab_export_ch1_/);
   const links = app.element('expLinks').options;
   assert.equal(links.length, 2);
   assert.match(links[1].options[0].href, /recordingid=two/);
@@ -447,6 +450,31 @@ test('without any recordings the transport and the archive entry stay disabled',
   assert.equal(disabled('btnArchive'), false);
   assert.equal(disabled('btnFwd'), true);
   assert.equal(disabled('btnNextClip'), true);
+});
+
+test('playback shortcuts flash the button they stand for', async () => {
+  const app = await browser();
+  const keydown = (props) => app.win.document.events.keydown.forEach((fn) => fn({
+    defaultPrevented: false, preventDefault() {}, target: {}, ...props,
+  }));
+  app.state.hasRecordings = true;
+
+  keydown({ key: ' ' });
+  assert.equal(app.element('btnPause').classList.contains('key-flash'), true, 'space');
+  keydown({ key: 'j' });
+  assert.equal(app.element('btnBack5').classList.contains('key-flash'), true, 'j');
+  keydown({ key: 'J', shiftKey: true });
+  assert.equal(app.element('btnBack').classList.contains('key-flash'), true, 'shift+j');
+  keydown({ key: 'l' });
+  assert.equal(app.element('btnFwd').classList.contains('key-flash'), true, 'l');
+
+  // Without footage the playback keys stay inert, so nothing flashes.
+  const idle = await browser();
+  idle.state.hasRecordings = false;
+  idle.win.document.events.keydown.forEach((fn) => fn({
+    defaultPrevented: false, preventDefault() {}, target: {}, key: ' ',
+  }));
+  assert.equal(idle.element('btnPause').classList.contains('key-flash'), false);
 });
 
 test('shortcut resolution and theater mode follow the desktop rules', async () => {
@@ -934,6 +962,7 @@ test('the layout selector switches 1/2/4/6 and keeps the first six channels', as
 
 test('each tile saves its own picture: live JPEG endpoint, playback and paused frames', async () => {
   const app = await browser();
+  app.state.device.hostname = 'axis-1.lab';
   const camera = app.element('tileSnapshot');
   assert.match(app.element('modeBadge').textContent, /connecting/);
   assert.equal(camera.disabled, true, 'no picture yet');
@@ -945,6 +974,7 @@ test('each tile saves its own picture: live JPEG endpoint, playback and paused f
   assert.equal(camera.disabled, false);
   camera.events.click({ stopPropagation() {} });
   assert.match(app.downloads[0], /\/axis-cgi\/jpg\/image.cgi/);
+  assert.match(app.names[0], /^axis-1\.lab_snapshot_/);
 
   app.state.tiles[0].video.videoWidth = 640;
   app.state.tiles[0].video.videoHeight = 360;
