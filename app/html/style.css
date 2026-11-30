@@ -413,7 +413,7 @@ button.tile-icon.audio-on,
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.video-grid:not(.layout-1) .video-wrap.active > .tile-label { background: var(--accent-strong); color: var(--on-accent); }
+.video-wrap.active > .tile-label { background: var(--accent-strong); color: var(--on-accent); }
 /* Snapshot, audio and the tile menu: a second tab on the lower right, like the label. */
 .video-wrap > .tile-tools {
   position: absolute;
@@ -447,13 +447,11 @@ button.tile-icon.audio-on,
   overflow: hidden;
   pointer-events: none;
 }
-.video-grid:not(.layout-1) .video-wrap.active > .tile-tools { background: var(--accent-strong); color: var(--on-accent); }
-.video-grid:not(.layout-1) .video-wrap.active .tile-icon:hover,
-.video-grid:not(.layout-1) .video-wrap.active .tile-options[open] summary,
-.video-grid:not(.layout-1) .video-wrap.active .tile-icon[aria-expanded="true"] { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
-.video-grid:not(.layout-1) .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
-/* Single view: with one camera in view the tile stays selected, so it needs the frame too. */
-.video-grid.layout-1 .video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
+.video-wrap.active > .tile-tools { background: var(--accent-strong); color: var(--on-accent); }
+.video-wrap.active .tile-icon:hover,
+.video-wrap.active .tile-options[open] summary,
+.video-wrap.active .tile-icon[aria-expanded="true"] { background: rgba(255, 255, 255, .25); color: var(--on-accent); }
+.video-wrap.active video { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tile-name { overflow: hidden; text-overflow: ellipsis; }
 .tile-label .clock { font-weight: 400; font-variant-numeric: tabular-nums; opacity: .8; }
 /* State dot: green live, red live while recording, blue playback,
@@ -464,7 +462,7 @@ button.tile-icon.audio-on,
 .video-wrap[data-state="playback"] .tile-dot { background: var(--accent); }
 .video-wrap[data-state="connecting"] .tile-dot,
 .video-wrap[data-state="seeking"] .tile-dot { background: var(--export); }
-.video-grid:not(.layout-1) .video-wrap.active[data-state="playback"] .tile-dot { background: #fff; }
+.video-wrap.active[data-state="playback"] .tile-dot { background: #fff; }
 .video-wrap .video-msg, .video-wrap .tile-empty-cta, .video-wrap .channel-picker { top: calc(50% - var(--tab) / 2); }
 .video-wrap .tile-empty-cta:active { transform: translate(-50%, -50%) scale(.98); }
 /* An empty slot is a quiet placeholder in the page colors, not a black picture. */
@@ -735,7 +733,7 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .ptz-lit { --ptz-ring: var(--accent); box-shadow: 0 0 0 2px var(--ptz-ring), 0 0 12px 2px var(--ptz-ring); }
 /* On a selected tile (and on the open PTZ button) the tab is blue: use the tab's
    text colour for the ring, so the indicator stays visible on blue. */
-.video-grid:not(.layout-1) .video-wrap.active .tile-icon.ptz-lit,
+.video-wrap.active .tile-icon.ptz-lit,
 .tile-icon.ptz-lit[aria-expanded="true"] { --ptz-ring: var(--on-accent); }
 .tile-icon, #ptzPad button, #ptzZoomRow button {
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
