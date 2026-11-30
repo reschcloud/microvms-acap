@@ -61,6 +61,7 @@
     exportBoxes: [],             // { channel, input }: export checkboxes beside the lanes
     recordingNow: new Map(),     // channel -> the camera records it right now
     device: {},                  // model, serial, firmware, hostname, ipv4[], ipv6[]
+    clockOffset: 0,              // computer time - camera time (ms), measured by checkClock
     cameraAudio: null,           // Properties.Audio.Audio: true, false or unknown (null)
     scrubTime: null,             // playhead position while it is dragged
     selectMode: false,           // export mode: dragging the timeline selects a range
@@ -155,7 +156,9 @@
 
   const pad = (n, l = 2) => String(n).padStart(l, '0');
   const isoUtc = (ms) => new Date(ms).toISOString().replace(/\.000Z$/, 'Z');
-  const recStop = (r) => r.stop ?? (r.status === 'recording' ? Date.now() : r.start);
+  /** Camera time ("now"): the camera's clock is authoritative for recordings and seeks. */
+  function nowCamera() { return Date.now() - (state.clockOffset || 0); }
+  const recStop = (r) => r.stop ?? (r.status === 'recording' ? nowCamera() : r.start);
   const startOfDay = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
   const shiftDay = (ms, n) => { const d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); };
   const store = {
@@ -177,7 +180,7 @@
   /** Short day words for the tile clock; other days keep the full date. */
   function fmtDayTime(ms) {
     const day = startOfDay(ms);
-    const today = startOfDay(Date.now());
+    const today = startOfDay(nowCamera());
     const word = day === today ? t('day.today') : day === shiftDay(today, -1) ? t('day.yesterday') : fmtDate(ms);
     return `${word} ${fmtTime(ms)}`;
   }
@@ -911,7 +914,7 @@
     if (options.preferUnassigned && choices.length) return { choices };
     if (containing.length) return { rec: containing.find((r) => r.type === 'continuous') || containing[0] };
     if (choices.length) return { choices };
-    const later = (r) => different(r) && r.start > time && r.start <= Date.now() && recStop(r) > r.start;
+    const later = (r) => different(r) && r.start > time && r.start <= nowCamera() && recStop(r) > r.start;
     const next = recs.find(later);
     const earlier = unknown.filter((r) => later(r) && (!next || r.start <= next.start));
     return earlier.length ? { choices: earlier } : { rec: next };
@@ -934,7 +937,7 @@
   async function clipTarget(direction, time, signal) {
     if (direction > 0) {
       const recs = await clipRecordings({ starttime: isoUtc(time), sortorder: 'ascending', maxnumberofresults: '200' }, signal);
-      const starts = recs.map((r) => r.start).filter((start) => start > time + 1000 && start <= Date.now());
+      const starts = recs.map((r) => r.start).filter((start) => start > time + 1000 && start <= nowCamera());
       return starts.length ? Math.min(...starts) : null;
     }
     const recs = await clipRecordings({
@@ -1302,7 +1305,7 @@
       startRecording(tile, manual, time);
       return;
     }
-    if (time >= Date.now() - LIVE_THRESHOLD) { goLive(true, tile); return; }
+    if (time >= nowCamera() - LIVE_THRESHOLD) { goLive(true, tile); return; }
     const intent = newPlaybackIntent(tile);
     const channel = tile.channel;
     if (clearOldStream) stopPipeline(tile);
@@ -1368,8 +1371,8 @@
   }
 
   function currentWall(tile = activeTile()) {
-    if (tile.mode === 'live') return Date.now();
-    if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : Date.now();
+    if (tile.mode === 'live') return nowCamera();
+    if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : nowCamera();
     const ct = tile.video.currentTime || 0;
     // 1. Where the camera says playback starts (Range of its PLAY answer): it starts
     //    at the key frame before the requested time, often seconds earlier.
@@ -1408,7 +1411,7 @@
     const live = tile.mode === 'live' && tile.pendingSeek == null;
     const from = tile.pendingSeek ?? currentWall(tile);
     const target = from - seconds;
-    playAt(live ? Math.min(target, Date.now() - LIVE_THRESHOLD - 1000) : target,
+    playAt(live ? Math.min(target, nowCamera() - LIVE_THRESHOLD - 1000) : target,
       { reuseManual: true, tile });
   }
 
@@ -1459,7 +1462,7 @@
    * next recording (followSharedClock).
    */
   async function seekTogether(tiles, time) {
-    if (tiles.length <= 1 || time >= Date.now() - LIVE_THRESHOLD) {
+    if (tiles.length <= 1 || time >= nowCamera() - LIVE_THRESHOLD) {
       tiles.forEach((tile) => playAt(time, { tile }));
       return;
     }
@@ -2126,7 +2129,7 @@
 
   /** Live view shows today; also after midnight. */
   function showToday() {
-    const today = startOfDay(Date.now());
+    const today = startOfDay(nowCamera());
     if (state.viewStart !== today || state.viewEnd !== shiftDay(today, 1)) showDay(today);
   }
 
@@ -2224,7 +2227,7 @@
   function setSelectMode(on) {
     state.selectMode = on;
     if (on && !selectionActive()) {
-      const now = Date.now();
+      const now = nowCamera();
       const at = Math.min(Math.round(activeTile().waitingFor ? sharedClockTime() : currentWall()), now);
       state.selStart = at - MIN;
       state.selEnd = Math.min(at + MIN, now);
@@ -2326,7 +2329,7 @@
     const lanes = timelineLanes();
     const H = timelineHeight(lanes);
     const span = state.viewEnd - state.viewStart;
-    const now = Date.now();
+    const now = nowCamera();
 
     ctx.clearRect(0, 0, W, H);
     ctx.fillStyle = COLORS.bg;
@@ -2517,7 +2520,7 @@
     const margin = (viewEnd - viewStart) * 0.5;
     if (!background) timelineStatus(t('tl.loading'));
     const from = viewStart - margin;
-    const to = Math.min(viewEnd + margin, Date.now());
+    const to = Math.min(viewEnd + margin, nowCamera());
     // The camera lists every source in one answer: one request, split per channel.
     let results;
     try {
@@ -2618,7 +2621,7 @@
     if (part === 'start') a = Math.min(a + dt, b - SELECT_MIN);
     else if (part === 'end') b = Math.max(b + dt, a + SELECT_MIN);
     else { a += dt; b += dt; }
-    const now = Date.now();           // no footage in the future
+    const now = nowCamera();           // no footage in the future
     if (b > now) {
       if (part === 'move') a -= b - now;
       b = now;
@@ -2666,7 +2669,7 @@
     const dt = (dx / canvasWidth()) * (drag.view0[1] - drag.view0[0]);
     if (drag.mode === 'pan') setView(drag.view0[0] - dt, drag.view0[1] - dt);
     else if (drag.mode === 'playhead') {
-      state.scrubTime = Math.min(Math.round(tOf(ev.offsetX)), Date.now());
+      state.scrubTime = Math.min(Math.round(tOf(ev.offsetX)), nowCamera());
       draw();
     } else if (drag.mode !== 'none') editFrame(drag.mode, drag.frame0, dt);
   });
@@ -2878,7 +2881,7 @@
 
   async function doExport(a, requestedEnd) {
     if (exportAbort) return;
-    const b = Math.min(requestedEnd, Date.now());
+    const b = Math.min(requestedEnd, nowCamera());
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) { toast(t('exp.invalidRange'), true); return; }
 
     const usePw = $('expPwEnable').checked;
@@ -3293,8 +3296,9 @@
   }
 
   // ---- Computer clock vs. camera clock -----------------------------------------
-  // "Now" (live time, the live/archive boundary, the future on the timeline) comes
-  // from this computer. Warn when its clock is off the camera's by more than 1 s.
+  // "Now" comes from the camera clock: recordings, seeks and the picture overlay all
+  // use it. The measured offset keeps this computer's clock in sync (checkClock),
+  // and a note in the settings warns when the two clocks differ by more than 1 s.
 
   const CLOCK_TOLERANCE = 1000;
   const CLOCK_CHECK_EVERY = 30 * MIN;
@@ -3339,6 +3343,10 @@
     const receivedAt = Date.now();
     if (camera == null) return;
     const result = clockOffset(camera, sentAt, receivedAt);
+    // From here on "now" is camera time: recordings, seeks and the timeline follow it.
+    state.clockOffset = Math.round(result.offset);
+    // The live view shows the camera's day (also right after midnight).
+    if (timelineCompact()) showToday();
     const seconds = Math.round(Math.abs(result.offset) / 1000);
     // Whole seconds only: the camera reports whole seconds, a decimal would claim more
     // precision than the measurement has.
@@ -3480,7 +3488,7 @@
     const channels = [...new Set([state.channel, ...timelineChannels()].filter((c) => c != null))];
     if (!channels.length) return;
     try {
-      const now = Date.now();
+      const now = nowCamera();
       const { rows } = await listRecordingRows(now - 5 * MIN, now, { signal: request.signal });
       if (request.signal.aborted) return;
       const ongoing = (r) => r.status === 'recording' && (!r.stop || r.stop > now - MIN);
@@ -3497,7 +3505,7 @@
   $('btnLive').addEventListener('click', goLiveAll);
   // Archive from live: play from one minute ago; the timeline unfolds for scrubbing.
   $('btnArchive').addEventListener('click', () => {
-    if (sharedTime().live) playAtAll(Date.now() - MIN);
+    if (sharedTime().live) playAtAll(nowCamera() - MIN);
   });
   $('btnPause').addEventListener('click', togglePauseAll);
   $('btnBack').addEventListener('click', () => skipBackAll(SKIP));
@@ -3512,7 +3520,7 @@
       const p = new URLSearchParams({ camera: String(tile.channel) });
       if (tile.resolution) p.set('resolution', tile.resolution);
       const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-      download(`/axis-cgi/jpg/image.cgi?${p}`, `${hostLabel()}_snapshot${suffix}_${fmtStamp(Date.now())}.jpg`);
+      download(`/axis-cgi/jpg/image.cgi?${p}`, `${hostLabel()}_snapshot${suffix}_${fmtStamp(nowCamera())}.jpg`);
       return;
     }
     snapshotFromTile(tile);
@@ -3845,7 +3853,7 @@
   });
   $('btnPrevDay').addEventListener('click', () => stepDay(-1));
   $('btnNextDay').addEventListener('click', () => stepDay(1));
-  $('btnToday').addEventListener('click', () => showDay(startOfDay(Date.now())));
+  $('btnToday').addEventListener('click', () => showDay(startOfDay(nowCamera())));
   $('btnZoomIn').addEventListener('click', () => zoom(0.5, state.mode === 'live' ? null : currentWall()));
   $('btnZoomOut').addEventListener('click', () => zoom(2));
 

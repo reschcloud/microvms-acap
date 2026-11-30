@@ -2130,6 +2130,26 @@ test('the computer clock is compared with the camera and a real deviation warns'
   assert.match(app.state.device.clock, /clock\.ahead/);
 });
 
+test('the measured offset makes "now" follow the camera clock', async () => {
+  const app = await browser();
+  const ahead = 40000;                 // camera clock is 40 s ahead of the computer
+  app.route((url) => (url.pathname.endsWith('/time.cgi')
+    ? JSON.stringify({ data: { dateTime: new Date(Date.now() + ahead).toISOString().replace(/\.\d+Z$/, 'Z') } })
+    : undefined));
+  await app.checkClock();
+  assert.ok(app.state.clockOffset < -30000, `offset ${app.state.clockOffset}`);
+
+  // Live time, seeks and the timeline boundary all use camera time now.
+  const live = app.currentWall(app.state.tiles[0]);
+  assert.ok(live > Date.now() + ahead - 2000 && live < Date.now() + ahead + 4000, `live ${live - Date.now()}`);
+
+  app.requests.length = 0;
+  await app.refreshRecordings();
+  const list = app.requests.find((url) => url.pathname.endsWith('/record/list.cgi'));
+  const end = Date.parse(list.searchParams.get('stoptime'));
+  assert.ok(Math.abs(end - (Date.now() + ahead)) < 3000, `stoptime ${end - Date.now()}`);
+});
+
 test('the sound button shows only where the camera has audio', async () => {
   const app = await browser();
   assert.equal(app.element('tileAudio').classList.contains('hidden'), true, 'unknown: no sound button');
