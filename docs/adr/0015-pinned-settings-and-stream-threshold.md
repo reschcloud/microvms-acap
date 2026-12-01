@@ -29,7 +29,15 @@ The future part of the timeline was only slightly darker and easy to miss.
   the SDP and bitrate, the stream profile in use (or "recording"), and the audio
   format. A tap after the RTSP session now runs on every stream to read the SDP.
 - The overlay option is called "Diagnostics" and puts every value on its own
-  line. With it on, the settings sheet also shows the camera load under Device.
+  line. With it on, the settings sheet shows a small schematic: the camera with
+  temperature, CPU, RAM and load, a downward animated link to the browser with
+  ping and incoming bitrate, and a second downward link that passes the browser
+  and fades into nothing for the camera's whole outgoing traffic. Both links stay
+  green; their dash speed follows the 60 s moving average and rises linearly up to
+  100 Mbit/s (capped above that, paused without traffic). The SD card status moves
+  from its own setting into the camera card.
+  Serial number, firmware, clock offset and IP addresses in the device section are
+  only rendered with diagnostics on; model and host name stay.
   No VAPIX API reports CPU or memory, so the app's own process (`app/microvms`)
   reads `/proc/stat`, `/proc/meminfo`, `/proc/loadavg`, the first thermal zone
   and `/proc/net/dev` every 3 s and writes `/tmp/microvms/stats.json` (RAM, no

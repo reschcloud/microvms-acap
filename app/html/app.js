@@ -3077,6 +3077,7 @@
       b.setAttribute('aria-pressed', String((b.dataset.info === 'on') === on));
     });
     updateStreamInfo();
+    renderDeviceInfo();              // serial, firmware, clock and addresses need diagnostics
     if (on) { updateDeviceLoad(); updatePing(); }
     else setPingWarning(null);       // no measurement, no stale warning
   }
@@ -3088,6 +3089,7 @@
   const LOAD_STALE = 15000;
   let loadPrev = null;          // previous stats sample, for rates
   let loadSeen = { t: null, at: 0 };
+  let loadLatest = null;        // last plausible sample, for the outgoing remainder
 
   /** Percentages and rates from two consecutive samples of stats.json. */
   function deviceLoad(sample, prev) {
@@ -3127,18 +3129,57 @@
     renderDeviceLoad(load, now);
   }
 
+  // The dash speed follows the moving average of the last 60 s. Speed rises
+  // linearly with the bitrate: 0 Mbit/s stops, 100 Mbit/s is the fastest.
+  const FLOW_WINDOW = 60 * 1000;
+  const FLOW_MAX = 100e6;
+  const FLOW_FAST = 0.15;               // seconds per dash cycle at 100 Mbit/s
+  const flowHistory = { in: [], out: [] };
+
+  /** Linear in speed: duration falls with the rate, capped at 100 Mbit/s. */
+  function flowDuration(rate) {
+    if (!(rate > 0)) return null;
+    return FLOW_FAST * (FLOW_MAX / Math.min(rate, FLOW_MAX));
+  }
+
+  /** The camera's whole outgoing traffic (streams here, NAS, other viewers). */
+  function outgoingRate() {
+    return loadLatest?.txRate ?? null;
+  }
+
+  /** Mean of the samples in the last 60 s drives the moving dashes. */
+  function recordFlow(kind, rate, now = Date.now()) {
+    const list = flowHistory[kind];
+    list.push({ t: now, v: Number.isFinite(rate) ? rate : 0 });
+    while (list.length && list[0].t < now - FLOW_WINDOW) list.shift();
+    const mean = list.reduce((sum, s) => sum + s.v, 0) / list.length;
+    const seconds = flowDuration(mean);
+    const el = $(kind === 'in' ? 'diagPipeIn' : 'diagPipeOut');
+    if (!el) return;
+    el.classList.toggle('idle', seconds == null);
+    el.style.animationDuration = seconds == null ? '' : `${Math.round(seconds * 1000) / 1000}s`;
+  }
+
+  function renderOutgoing() {
+    const rate = outgoingRate();
+    const el = $('devTx');
+    if (!el) return;
+    el.textContent = rate == null ? t('net.out.none') : t('net.out.rate', { rate: formatBitrate(rate) || '0 kbit/s' });
+  }
+
   function renderDeviceLoad(load, now = Date.now()) {
+    loadLatest = load;
     $('deviceLoadMissing')?.classList.toggle('hidden', Boolean(load));
     $('deviceLoadData')?.classList.toggle('hidden', !load);
     recordNet('cpu', load?.cpu ?? null, now);
     recordNet('mem', load?.mem ?? null, now);
+    renderOutgoing();
     if (!load) return;
     const pct = (v) => (v == null ? '–' : `${Math.round(v)} %`);
-    $('devCpu').textContent = t('load.cpu', { value: pct(load.cpu) });
-    $('devMem').textContent = t('load.mem', { value: pct(load.mem) });
+    $('devCpu').textContent = pct(load.cpu);
+    $('devMem').textContent = pct(load.mem);
     $('devLoadAvg').textContent = load.load == null ? '–' : t('load.avg', { load: load.load.toFixed(2), cores: load.cores });
     $('devTemp').textContent = load.temp == null ? '–' : `${Math.round(load.temp)} °C`;
-    $('devTx').textContent = formatBitrate(load.txRate) || '–';
   }
 
   function updateBandwidth() {
@@ -3146,10 +3187,12 @@
     updateStreamInfo();
     if (!streamInfoOn) return;
     const total = totalBitrate();
-    recordNet('rate', total);
     $('netRate').textContent = total > 0
       ? t('net.rate', { rate: formatBitrate(total) })
       : t('net.rate.none');
+    recordFlow('in', total);
+    recordFlow('out', outgoingRate());
+    renderOutgoing();
   }
 
   async function pingOnce(method) {
@@ -3165,11 +3208,11 @@
   }
 
   /**
-   * Ping and bandwidth of the last three minutes, drawn as two small graphs in the
-   * settings sheet. A failed ping is stored as null and leaves a gap.
+   * CPU and memory of the last three minutes, drawn as small sparks inside the
+   * camera card. A missing sample is stored as null and leaves a gap.
    */
   const NET_WINDOW = 3 * MIN;
-  const netHistory = { ping: [], rate: [], cpu: [], mem: [] };
+  const netHistory = { cpu: [], mem: [] };
   const PING_WARN_MS = 250;
 
   /** Slow connection: mark the settings icon, the diagnostics switch and the ping value. */
@@ -3216,8 +3259,6 @@
   }
 
   const NET_GRAPH = {
-    ping: { id: 'netPingGraph', floor: 20 },
-    rate: { id: 'netRateGraph', floor: 1e6 },
     cpu: { id: 'devCpuGraph', floor: 100 },     // percent: a fixed 0-100 scale
     mem: { id: 'devMemGraph', floor: 100 },
   };
@@ -3240,7 +3281,6 @@
       try { ms = await pingOnce('GET'); } catch (err) { /* no answer: a gap in the graph */ }
     }
     el.textContent = ms == null ? t('net.ping.none') : t('net.ping', { ms });
-    recordNet('ping', ms);
     setPingWarning(ms);
   }
 
@@ -3378,10 +3418,12 @@
     const d = state.device;
     const box = $('deviceInfo');
     box.replaceChildren();
-    for (const [key, value] of [
-      ['device.model', d.model], ['device.serial', d.serial], ['device.firmware', d.firmware], ['device.clock', d.clock],
-      ['device.hostname', d.hostname], ['device.ipv4', d.ipv4?.join('\n')], ['device.ipv6', d.ipv6?.join('\n')],
-    ]) {
+    // Model and host name identify the camera; the rest is diagnostic detail.
+    const rows = [['device.model', d.model]];
+    if (streamInfoOn) rows.push(['device.serial', d.serial], ['device.firmware', d.firmware], ['device.clock', d.clock]);
+    rows.push(['device.hostname', d.hostname]);
+    if (streamInfoOn) rows.push(['device.ipv4', d.ipv4?.join('\n')], ['device.ipv6', d.ipv6?.join('\n')]);
+    for (const [key, value] of rows) {
       if (!value) continue;
       const term = document.createElement('dt');
       term.textContent = t(key);

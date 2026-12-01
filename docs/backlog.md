@@ -2,6 +2,25 @@
 
 Keine Zusagen, nur gesammelte Vorschläge mit dem nötigen Kontext.
 
+## Diagnose-Schema: ruhigere Animationen und „gesamter Verkehr“ (offen, 2026-12-01)
+
+Stand: Das Schema in den Einstellungen zeigt Kamera, Browser und zwei grüne
+Verbindungen; die Striche laufen mit einer Geschwindigkeit, die dem gleitenden
+Mittelwert der letzten 60 s folgt (linear bis 100 Mbit/s). Die zweite Verbindung
+trägt jetzt den gesamten ausgehenden Verkehr der Kamera (`/proc/net/dev`, tx),
+nicht mehr nur den Rest nach Abzug der Browser-Streams.
+
+Offene Punkte:
+
+- **Animationen smoother machen:** Der Striche-Lauf wirkt noch hart (Rastermaß
+  26 px, Geschwindigkeitswechsel springen). Gewünscht ist ein gleichmäßigerer
+  Lauf, z. B. über ein feineres/weicheres Dash-Muster, längere Übergänge oder
+  eine andere Kopplung von Mittelwert und Laufgeschwindigkeit. Details offen.
+- **„Gesamter Verkehr“ gestalterisch umbauen:** Die Beschriftung und der Wert
+  sind umgestellt; die endgültige Darstellung wartet auf eine Handskizze.
+  Danach entscheiden, ob die zweite Leitung weiter „ins Nichts“ läuft oder ein
+  eigenes Ziel/Icon (z. B. Netzwerk/NAS) bekommt.
+
 ## PTZ: mehrere Home-Positionen
 
 Stand: `ptz.js` bietet genau einen Home-Button, der `move=home` an

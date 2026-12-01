@@ -28,6 +28,8 @@
     <symbol id="ic-back-5" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-fwd-30" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-camera" viewBox="0 0 24 24"><path d="M4 7.5h3l1.6-2h6.8l1.6 2h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="ic-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ic-sd" viewBox="0 0 24 24"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 3v4M12 3v4M15 3v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-sliders" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.4" fill="currentColor"/><circle cx="15" cy="12" r="2.4" fill="currentColor"/><circle cx="8" cy="17" r="2.4" fill="currentColor"/></symbol>
     <symbol id="ic-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
@@ -496,24 +498,6 @@
         </div>
       </section>
       <section class="setting">
-        <div class="setting-title" data-i18n="settings.storage">Speicher</div>
-        <div class="storage-card">
-          <div class="storage-row">
-            <span id="storageDiskName" class="storage-name"></span>
-            <span id="storageLock" class="storage-lock hidden" data-i18n-title="storage.encrypted">
-              <svg class="icon"><use id="storageLockIcon" href="#ic-lock-open"/></svg>
-            </span>
-            <span id="storageUsed" class="storage-used"></span>
-          </div>
-          <div id="storageBar" class="storage-bar" role="img"><span id="storageFill"></span></div>
-          <div id="storageNone" class="storage-none hidden">
-            <svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg>
-            <span data-i18n="storage.noCard">Keine SD-Karte erkannt</span>
-          </div>
-          <div id="storageStatus" class="storage muted"></div>
-        </div>
-      </section>
-      <section class="setting">
         <div class="setting-title" data-i18n="settings.device">Gerät</div>
         <span id="deviceName" hidden></span>
         <dl id="deviceInfo" class="device-info"></dl>
@@ -522,7 +506,7 @@
         <svg class="icon"><use href="#ic-help"/></svg><span data-i18n="help.title">Tastatur und Bedienung</span>
       </button>
       <section class="setting">
-        <div class="setting-title"><span data-i18n="settings.streamInfo">Diagnose</span> <span class="muted" data-i18n="info.hint">Stream-Werte im Bild, Verbindung und Auslastung</span></div>
+        <div class="setting-title" data-i18n="settings.streamInfo">Diagnose</div>
         <div class="diag-switch-row">
           <div id="streamInfoSeg" class="segmented wide" role="group">
             <button type="button" data-info="off" aria-pressed="true" data-i18n="info.off">Aus</button>
@@ -533,40 +517,74 @@
       </section>
       <div id="diagDetails" class="diag-details hidden">
       <section class="setting">
-        <div class="setting-title"><span data-i18n="settings.connection">Verbindung</span> <span class="muted" data-i18n="net.window">letzte 3 Minuten</span></div>
-        <div id="netStatus" class="net-graphs" data-i18n-title="net.title">
-          <div class="net-graph">
-            <span class="net-value">
-              <span id="netPing" data-i18n="net.ping.none">Ping –</span>
-              <span id="pingWarn" class="ping-warn hidden" role="img"><svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg></span>
+        <!-- Schematic: camera and browser as nodes, two links with the values on them. -->
+        <div id="netStatus" class="diag-flow" data-i18n-title="net.title">
+          <div class="diag-card diag-card-camera">
+            <div class="diag-card-head">
+              <svg class="icon" aria-hidden="true"><use href="#ic-camera"/></svg>
+              <strong data-i18n="flow.camera">Kamera</strong>
+            </div>
+            <p id="deviceLoadMissing" class="muted" data-i18n="load.missing">Die Kamera liefert keine Lastwerte.</p>
+            <div id="deviceLoadData" class="diag-facts hidden">
+              <div class="diag-fact">
+                <span class="diag-led" aria-hidden="true"></span>
+                <span class="muted" data-i18n="load.tempLabel">Temperatur</span>
+                <span id="devTemp" class="diag-num">–</span>
+              </div>
+              <div class="diag-fact">
+                <span class="diag-led" aria-hidden="true"></span>
+                <span class="muted" data-i18n="load.cpuLabel">CPU</span>
+                <svg id="devCpuGraph" class="spark diag-spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+                <span id="devCpu" class="diag-num">–</span>
+              </div>
+              <div class="diag-fact">
+                <span class="diag-led" aria-hidden="true"></span>
+                <span class="muted" data-i18n="load.memLabel">RAM</span>
+                <svg id="devMemGraph" class="spark diag-spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+                <span id="devMem" class="diag-num">–</span>
+              </div>
+              <div class="diag-fact">
+                <span class="diag-led" aria-hidden="true"></span>
+                <span class="muted" data-i18n="load.avgLabel">Load (1 min)</span>
+                <span id="devLoadAvg" class="diag-num">–</span>
+              </div>
+            </div>
+            <div class="storage-card diag-storage">
+              <div class="storage-row">
+                <svg class="icon" aria-hidden="true"><use href="#ic-sd"/></svg>
+                <span id="storageDiskName" class="storage-name"></span>
+                <span id="storageLock" class="storage-lock hidden" data-i18n-title="storage.encrypted">
+                  <svg class="icon"><use id="storageLockIcon" href="#ic-lock-open"/></svg>
+                </span>
+                <span id="storageUsed" class="storage-used"></span>
+              </div>
+              <div id="storageBar" class="storage-bar" role="img"><span id="storageFill"></span></div>
+              <div id="storageNone" class="storage-none hidden">
+                <svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg>
+                <span data-i18n="storage.noCard">Keine SD-Karte erkannt</span>
+              </div>
+              <div id="storageStatus" class="storage muted"></div>
+            </div>
+          </div>
+          <div class="diag-links">
+            <span id="diagPipeIn" class="diag-pipe diag-pipe-in" aria-hidden="true"></span>
+            <span id="diagPipeOut" class="diag-pipe diag-pipe-out" aria-hidden="true"></span>
+            <span class="diag-link-values diag-link-in">
+              <span class="net-value">
+                <span id="netPing" data-i18n="net.ping.none">Ping –</span>
+                <span id="pingWarn" class="ping-warn hidden" role="img"><svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg></span>
+              </span>
+              <span id="netRate" data-i18n="net.rate.none">↓ –</span>
             </span>
-            <svg id="netPingGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+            <span class="diag-link-values diag-link-out">
+              <span id="devTx" data-i18n="net.out.none">–</span>
+              <span class="muted diag-caption" data-i18n="net.out">gesamter Verkehr</span>
+            </span>
           </div>
-          <div class="net-graph">
-            <span id="netRate" data-i18n="net.rate.none">↓ –</span>
-            <svg id="netRateGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
+          <div class="diag-card diag-card-viewer">
+            <svg class="icon" aria-hidden="true"><use href="#ic-screen"/></svg>
+            <strong data-i18n="flow.viewer">Browser</strong>
           </div>
-        </div>
-      </section>
-      <section id="deviceLoad" class="setting device-load">
-        <div class="setting-title"><span data-i18n="load.title">Auslastung</span> <span class="muted" data-i18n="net.window">letzte 3 Minuten</span></div>
-        <p id="deviceLoadMissing" class="muted" data-i18n="load.missing">Die Kamera liefert keine Lastwerte.</p>
-        <div id="deviceLoadData" class="hidden">
-          <div class="net-graphs">
-            <div class="net-graph">
-              <span id="devCpu">CPU –</span>
-              <svg id="devCpuGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
-            </div>
-            <div class="net-graph">
-              <span id="devMem">RAM –</span>
-              <svg id="devMemGraph" class="spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
-            </div>
-          </div>
-          <dl class="device-info">
-            <dt data-i18n="load.avgLabel">Load (1 min)</dt><dd id="devLoadAvg">–</dd>
-            <dt data-i18n="load.temp">Temperatur</dt><dd id="devTemp">–</dd>
-            <dt data-i18n="load.tx">Netz ausgehend</dt><dd id="devTx">–</dd>
-          </dl>
         </div>
       </section>
       </div>

@@ -9,7 +9,7 @@ process.env.TZ = 'Europe/Berlin';
 const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').replace(/\}\)\(\);\s*$/, `
   window.testApp = { state, updateModeUi, listRecordings, selectChannel, planExport, playAt, goLive, togglePause,
     onRecordingEnded, showDay, setChannel, syncSelectionInputs, selectedExportRange, loadStorage,
-    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, stepClip, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad,
+    refreshActiveRecording, doExport, loadChannels, skipForwardAll, setLayout, setTheme, followSharedClock, loadDeviceInfo, fmtDayTime, nightness, daylightTint, sparkPath, rtspReason, describeSdp, streamInfoLines, setStreamInfo, resolutionLadder, liveParameters, currentWall, toggleTileZoom, sharedTime, cameraPlayStart, clockOffset, checkClock, stepClip, followTileSizes, loadResolutions, deviceLoad, updateDeviceLoad, flowDuration,
     refreshRecordings, laneGeometry, timelineLanes, timelineChannels, exportChecked, findRecordingAtOrAfter, verifyPausedFootage, parseRecordings, recStop,
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
@@ -298,6 +298,20 @@ test('network status sums stream bitrates and pings the camera', async () => {
   app.setStreamInfo(true);
   app.updateBandwidth();
   assert.match(app.element('netRate').textContent, /4\.0 Mbit\/s/);
+
+  // The animation follows the 60 s mean, linearly up to 100 Mbit/s.
+  const pipe = app.element('diagPipeIn');
+  assert.equal(pipe.classList.contains('idle'), false);
+  assert.equal(pipe.style.animationDuration, '3.75s', '4 Mbit/s mean');
+  assert.equal(app.flowDuration(0), null);
+  assert.equal(app.flowDuration(25e6), 0.6);
+  assert.equal(app.flowDuration(50e6), 0.3);
+  assert.equal(app.flowDuration(100e6), 0.15);
+  assert.equal(app.flowDuration(150e6), 0.15, 'capped at 100 Mbit/s');
+
+  app.state.tiles[0].pipeline.bitrate = 6_000_000;   // 7.5 Mbit/s now; mean 5.75
+  app.updateBandwidth();
+  assert.equal(pipe.style.animationDuration, '2.609s');
 
   app.requests.length = 0;
   await app.updatePing();
@@ -1547,7 +1561,7 @@ test('the tile tab shows a state dot, the channel name and the time; no big live
   assert.equal(tile.el.classList.contains('recording'), false);
 });
 
-test('the device section lists model, serial, firmware and the IPv4/IPv6 addresses', async () => {
+test('model and host name stay; serial, firmware, clock and addresses need diagnostics', async () => {
   const app = await browser();
   const info = JSON.stringify({ data: { propertyList: {
     ProdFullName: 'AXIS M4317-PLVE Panoramic Camera', ProdShortName: 'AXIS M4317-PLVE', SerialNumber: 'B8A44F000001', Version: '12.6.85',
@@ -1562,14 +1576,21 @@ test('the device section lists model, serial, firmware and the IPv4/IPv6 address
   });
   await app.loadDeviceInfo();
   const pairs = (rows) => Object.fromEntries(rows.reduce((acc, el, i) => (i % 2 ? acc : [...acc, [el.textContent, rows[i + 1].textContent]]), []));
+  const green = pairs(app.element('deviceInfo').options);
+  assert.equal(green['device.model'], 'AXIS M4317-PLVE Panoramic Camera');
+  assert.equal(green['device.hostname'], 'axis-b8a44f000001');
+  assert.equal(green['device.serial'], undefined, 'serial only with diagnostics on');
+  assert.equal(green['device.firmware'], undefined);
+  assert.equal(green['device.ipv4'], undefined);
+  assert.equal(green['device.ipv6'], undefined);
+  assert.equal(app.element('deviceName').textContent, 'AXIS M4317-PLVE · B8A44F000001');
+
+  app.setStreamInfo(true);
   const shown = pairs(app.element('deviceInfo').options);
-  assert.equal(shown['device.model'], 'AXIS M4317-PLVE Panoramic Camera');
   assert.equal(shown['device.serial'], 'B8A44F000001');
   assert.equal(shown['device.firmware'], '12.6.85');
-  assert.equal(shown['device.hostname'], 'axis-b8a44f000001');
   assert.equal(shown['device.ipv4'], '192.168.1.20');
   assert.equal(shown['device.ipv6'], 'fe80::1\n2001:db8::20');
-  assert.equal(app.element('deviceName').textContent, 'AXIS M4317-PLVE · B8A44F000001');
 
   // Without rights for the network API the Network parameters still help.
   app.route((url) => {
@@ -1922,7 +1943,7 @@ test('diagnostics show the camera load from stats.json under Device', async () =
   assert.equal(app.element('diagDetails').classList.contains('hidden'), false);
   await app.updateDeviceLoad();
   assert.equal(app.element('deviceLoadData').classList.contains('hidden'), false);
-  assert.match(app.element('devCpu').textContent, /load\.cpu.*24 %/);
+  assert.equal(app.element('devCpu').textContent, '24 %');
   assert.equal(app.element('devTemp').textContent, '52 °C');
   assert.match(app.element('devLoadAvg').textContent, /0\.42.*"cores":2/);
 
@@ -1930,6 +1951,39 @@ test('diagnostics show the camera load from stats.json under Device', async () =
   await app.updateDeviceLoad();
   assert.equal(app.element('deviceLoadMissing').classList.contains('hidden'), false, 'no file: a short note');
   assert.equal(app.element('deviceLoadData').classList.contains('hidden'), true);
+});
+
+test('the outgoing link shows the camera\'s whole outgoing traffic', async () => {
+  const app = await browser();
+  let sample = { t: 1000, cpu: 235, cores: 2, load1: 0.42, memTotal: 1000000, memAvailable: 400000, temp: 51500, rx: 0, tx: 1000000 };
+  app.route((url) => (url.pathname.endsWith('/stats.json') ? JSON.stringify(sample) : undefined));
+  app.setStreamInfo(true);
+  await new Promise((r) => setTimeout(r, 0));       // the fetch from switching on settles
+  app.state.tiles[0].pipeline.bitrate = 1_500_000;
+  sample = { ...sample, t: 1300, tx: 1750000 };      // 750 kB in 3 s = 2 Mbit/s
+  await app.updateDeviceLoad();
+  assert.match(app.element('devTx').textContent, /net\.out\.rate.*2\.0 Mbit\/s/);
+
+  app.state.tiles[0].pipeline.bitrate = 3_000_000;   // the stream to this browser is included
+  app.updateBandwidth();
+  assert.match(app.element('devTx').textContent, /net\.out\.rate.*2\.0 Mbit\/s/);
+
+  sample = { ...sample, t: 1600, tx: 4750000 };      // 3 MB in 3 s = 8 Mbit/s in total
+  await app.updateDeviceLoad();
+  assert.match(app.element('devTx').textContent, /net\.out\.rate.*8\.0 Mbit\/s/);
+});
+
+test('the flow stops when the moving average is zero and follows new traffic', async () => {
+  const app = await browser();
+  app.setStreamInfo(true);
+  app.updateBandwidth();                             // no stream: mean 0
+  const pipe = app.element('diagPipeIn');
+  assert.equal(pipe.classList.contains('idle'), true);
+
+  app.state.tiles[0].pipeline.bitrate = 10_000_000;
+  app.updateBandwidth();                             // mean of 0 and 10 = 5 Mbit/s
+  assert.equal(pipe.classList.contains('idle'), false);
+  assert.equal(pipe.style.animationDuration, '3s');
 });
 
 test('on a phone only the active tile streams; the pager hands the stream over', async () => {
@@ -2061,7 +2115,7 @@ test('connection figures are fetched only with diagnostics on; settings end with
   assert.ok(app.requests.some((u) => u.pathname.endsWith('ping.txt')), 'ping once switched on');
 
   const html = readFileSync(require.resolve('../app/html/index.html'), 'utf8');
-  const order = ['settings.storage', 'settings.device', 'id="btnHelp"', 'settings.streamInfo', 'settings.connection', 'load.title', 'class="about"'];
+  const order = ['settings.device', 'id="btnHelp"', 'settings.streamInfo', 'class="about"'];
   const positions = order.map((key) => html.indexOf(key));
   assert.ok(positions.every((p) => p > 0));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'help, then diagnostics, then version');

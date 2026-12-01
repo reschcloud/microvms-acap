@@ -703,8 +703,6 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .inspector-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; padding: 8px 20px 24px; }
 .setting { display: flex; flex-direction: column; gap: 10px; }
 .setting-title .muted { font-weight: 400; }
-.net-graphs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; font-variant-numeric: tabular-nums; }
-.net-graph { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .net-value { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 /* Slow connection: the warning mark sits at the settings icon, the switch and the ping value. */
 .ping-warn { display: inline-flex; align-items: center; color: var(--triggered); }
@@ -713,13 +711,76 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .warn-badge .icon { width: 13px; height: 13px; }
 .diag-switch-row { display: flex; align-items: center; gap: 8px; }
 .diag-switch-row .segmented { flex: 1; }
-/* Small history graphs: quiet, they support the numbers above them. */
+/* Small history graphs: quiet, they support the numbers beside them. */
 .spark { display: block; width: 100%; height: 40px; border-radius: 8px; background: var(--surface-2); clip-path: inset(0 round 8px); }
 .spark-line { fill: none; stroke: var(--accent); stroke-opacity: .55; stroke-width: 1.25; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
 .spark-area { fill: var(--sel); fill-opacity: .5; stroke: none; }
-.device-load { gap: 10px; }
-.device-load p { margin: 0; }
+
+/* Diagnostics as a small schematic: the camera card, the browser card and two
+   animated links. The upper link leaves the camera into nothing, the lower one
+   carries the picture to the browser; dashes show the direction of the flow. */
 .diag-details { display: flex; flex-direction: column; gap: 24px; }
+.diag-flow { display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+.diag-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.diag-card-camera { width: 100%; }
+.diag-card-viewer { flex-direction: row; align-items: center; justify-content: center; gap: 10px; align-self: center; min-width: 160px; }
+.diag-card-head { display: flex; align-items: center; gap: 10px; }
+.diag-card-head .icon, .diag-card-viewer .icon { color: var(--muted); }
+.diag-card-head .muted { margin-left: auto; }
+.diag-card p { margin: 0; }
+.diag-facts { display: flex; flex-direction: column; gap: 6px; }
+.diag-fact { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.diag-fact .muted { white-space: nowrap; }
+.diag-num { margin-left: auto; min-width: 54px; text-align: right; white-space: nowrap; }
+.diag-led { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--ok); }
+.diag-spark { width: 88px; height: 18px; flex: none; margin-left: auto; }
+.diag-spark + .diag-num { margin-left: 0; }
+.diag-links { position: relative; flex: none; height: 86px; }
+.diag-link-values { position: absolute; display: flex; flex-direction: column; gap: 2px; white-space: nowrap; }
+.diag-link-in { right: calc(50% + 20px); top: 50%; transform: translateY(-50%); align-items: flex-end; text-align: right; }
+.diag-link-out { right: 46px; top: 50%; transform: translateY(-50%); align-items: flex-end; text-align: right; }
+/* Keep the label clear of the incoming pipe on narrow sheets: the caption wraps. */
+.diag-link-out .diag-caption { max-width: 76px; white-space: normal; }
+.diag-pipe {
+  --pipe: var(--ok);
+  position: absolute;
+  width: 12px;
+  background-image: repeating-linear-gradient(180deg, var(--pipe) 0 9px, transparent 9px 26px);
+  background-size: 100% 26px;
+  background-repeat: repeat;
+  animation: diag-flow 1.1s linear infinite;
+}
+/* The quiet tube body takes the colour of the moving dashes. */
+.diag-pipe::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--pipe);
+  opacity: .18;
+}
+/* The speed follows the moving average; no traffic means no movement. */
+.diag-pipe.idle { animation-play-state: paused; }
+.diag-pipe-in { top: 0; bottom: 0; left: 50%; transform: translateX(-50%); }
+/* Both links run downwards. The right one passes the browser and fades into
+   nothing just below it: that traffic has no destination on this page. */
+.diag-pipe-out {
+  top: 0;
+  right: 22px;
+  height: calc(100% + 66px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 80%, transparent 100%);
+}
+@keyframes diag-flow { to { background-position: 0 26px; } }
+@media (prefers-reduced-motion: reduce) {
+  .diag-pipe { animation: none !important; }
+}
 .about { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: auto; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); }
 .about a { color: var(--accent); text-decoration: none; }
 .about a:hover { text-decoration: underline; }
@@ -738,6 +799,10 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .device-info dd.warn { color: var(--live); font-weight: 600; }
 
 .storage-card { display: flex; flex-direction: column; gap: 10px; }
+/* The SD card sits inside the camera card, below its load figures. */
+.diag-storage { margin-top: 2px; padding-top: 10px; border-top: 1px solid var(--line); }
+.diag-storage .storage-row .icon { width: 16px; height: 16px; color: var(--muted); }
+.diag-card-camera .storage-bar { background: var(--surface-3); }
 .storage-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .storage-name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .storage-none { display: flex; align-items: center; gap: 8px; color: var(--triggered); }
