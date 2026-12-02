@@ -31,7 +31,6 @@
   const DAY = 24 * HOUR;
   const LIVE_THRESHOLD = 5000;   // click closer than 5 s to "now" => live
   const SKIP = 30 * 1000;
-  const SKIP_SHORT = 5 * 1000;
   const PAGE_SIZE = 5000;   // one request covers a normal day; larger ranges page below
   const MAX_PAGES = 10;
   const STORE = 'minivms.';       // preserve preferences on the same camera origin
@@ -1370,10 +1369,11 @@
     return !rec || (tile.cameraStart >= rec.start - MIN && tile.cameraStart <= recStop(rec) + MIN);
   }
 
-  function currentWall(tile = activeTile()) {
-    if (tile.mode === 'live') return nowCamera();
-    if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : nowCamera();
-    const ct = tile.video.currentTime || 0;
+  /**
+   * Wall time of a media time. The mapping prefers the camera's PLAY answer,
+   * then the stream's own clock, then the requested start.
+   */
+  function wallOfMedia(tile, ct = tile.video.currentTime || 0) {
     // 1. Where the camera says playback starts (Range of its PLAY answer): it starts
     //    at the key frame before the requested time, often seconds earlier.
     // 2. The stream's original (NTP) time of media time 0. On Axis recordings it was
@@ -1385,6 +1385,12 @@
     if (tile.syncWall != null && syncInRecording(tile)) return tile.syncWall + ct * 1000;
     if (tile.baseCt == null) return tile.startWall;
     return tile.startWall + (ct - tile.baseCt) * 1000;
+  }
+
+  function currentWall(tile = activeTile()) {
+    if (tile.mode === 'live') return nowCamera();
+    if (tile.mode === 'paused') return tile.pausedAt != null ? tile.pausedAt : nowCamera();
+    return wallOfMedia(tile);
   }
 
   function applyStreamAspect(tile) {
@@ -1540,6 +1546,62 @@
     const tiles = visibleTiles();
     if (stepsTogether(tiles)) { playAtAll(sharedClockTime(tiles) - seconds); return; }
     for (const tile of tiles) skipBack(seconds, tile);
+  }
+
+  const FRAME_FALLBACK = 25;      // fps when the stream never reported its rate
+
+  /** The stream's frame rate, remembered so a paused tile can still step one frame. */
+  function rememberFrameRate(tile) {
+    const info = tile?.streamInfo;
+    const fps = info && info.videoTrack >= 0 ? trackValue(tile.pipeline?.framerate, info.videoTrack) : 0;
+    if (fps > 0) tile.fps = fps;
+  }
+
+  /** Length of one frame of the active tile in milliseconds. */
+  function frameMs(tile = activeTile()) {
+    rememberFrameRate(tile);
+    const fps = Math.max(1, Math.min(60, Number(tile?.fps) || FRAME_FALLBACK));
+    return 1000 / fps;
+  }
+
+  /** Is that media time still in the buffered stream the picture came from? */
+  function bufferedFrame(video, time) {
+    const b = video?.buffered;
+    if (!b || !b.length) return true;          // no ranges reported: try the seek
+    for (let i = 0; i < b.length; i += 1) {
+      if (time >= b.start(i) && time < b.end(i)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * One frame is a step in the paused picture, not a new camera seek: the
+   * archive asks for whole seconds only, and a sub-second clock would make the
+   * camera start at the clip. The buffered stream still holds the neighbouring
+   * frames after a pause, so the step stays local and instant.
+   */
+  function stepFrame(direction) {
+    const tiles = visibleTiles();
+    if (!tiles.length || sharedTime().live) return;
+    const ms = frameMs(activeTile());
+    // A step means looking at a still picture: pause where the picture is.
+    if (!sharedTime().paused) tiles.forEach((tile) => pauseTile(tile));
+    for (const tile of tiles) {
+      if (tile.mode !== 'paused') continue;
+      const video = tile.video;
+      const from = video.currentTime || 0;
+      const next = Math.max(0, from + direction * ms / 1000);
+      if (next === from || !bufferedFrame(video, next)) continue;
+      video.currentTime = next;
+      tile.pausedAt = wallOfMedia(tile, video.currentTime || next);
+      // The snapshot should show the frame once the browser has presented it.
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        video.requestVideoFrameCallback(() => captureTileFrame(tile));
+      } else {
+        captureTileFrame(tile);
+      }
+    }
+    updateModeUi(activeTile());
   }
 
   function skipForwardAll(seconds) {
@@ -1995,9 +2057,10 @@
     // Playback needs footage: gray the transport and the archive entry while the
     // timeline knows of no recordings at all (unknown or a failed query keeps them on).
     const canPlay = state.hasRecordings !== false;
-    for (const id of ['btnPause', 'btnBack', 'btnBack5', 'btnPrevClip']) $(id).disabled = !canPlay;
-    $('btnFwd').disabled = !canPlay || allLive;
-    $('btnNextClip').disabled = !canPlay || allLive;
+    for (const id of ['btnPause', 'btnBack', 'btnPrevClip']) $(id).disabled = !canPlay;
+    for (const id of ['btnFwd', 'btnNextClip', 'btnFrameBack', 'btnFrameFwd']) {
+      $(id).disabled = !canPlay || allLive;
+    }
     // Live | Archive switch: a second click on Live retries a stalled live stream.
     for (const [id, on] of [['btnLive', allLive], ['btnArchive', !allLive]]) {
       $(id).classList.toggle('active', on);
@@ -2064,6 +2127,7 @@
   const LANE_HEIGHT = 36;
   const HATCH_PX = 8;            // spacing of the future hatching
   const FONT_PX = 15;           // the one text size of the UI, also on the canvas
+  const FONT_WEIGHT = 600;      // the one weight, matching --fw
   const TICK_MIN_PX = 96;       // room for a date label at that size
 
   /** Unique visible channels in tile order (duplicate tiles share one lane). */
@@ -2370,7 +2434,7 @@
     const tzOffset = new Date(state.viewStart).getTimezoneOffset() * MIN;
     const changesOffset = new Date(state.viewEnd).getTimezoneOffset() * MIN !== tzOffset;
     let tick = Math.ceil((state.viewStart - tzOffset) / step) * step + tzOffset;
-    ctx.font = `${FONT_PX}px ${COLORS.font}`;
+    ctx.font = `${FONT_WEIGHT} ${FONT_PX}px ${COLORS.font}`;
     ctx.textBaseline = 'top';
     for (; tick <= state.viewEnd; tick += step) {
       const d = new Date(tick);
@@ -3078,7 +3142,7 @@
     });
     updateStreamInfo();
     renderDeviceInfo();              // serial, firmware, clock and addresses need diagnostics
-    if (on) { updateDeviceLoad(); updatePing(); }
+    if (on) { drawPipes(); updateDeviceLoad(); updatePing(); }
     else setPingWarning(null);       // no measurement, no stale warning
   }
 
@@ -3129,17 +3193,105 @@
     renderDeviceLoad(load, now);
   }
 
-  // The dash speed follows the moving average of the last 60 s. Speed rises
-  // linearly with the bitrate: 0 Mbit/s stops, 100 Mbit/s is the fastest.
+  // The dash speed follows the moving average of the last 60 s: standstill at
+  // zero, slow up to 1 Mbit/s, linear from 1 to 20 Mbit/s, fast above that.
   const FLOW_WINDOW = 60 * 1000;
-  const FLOW_MAX = 100e6;
-  const FLOW_FAST = 0.15;               // seconds per dash cycle at 100 Mbit/s
+  const FLOW_CYCLE = 12;                // px per dash cycle (four on, eight off)
+  const FLOW_SLOW = 8;                  // px per second up to 1 Mbit/s
+  const FLOW_FAST = 68;                 // px per second from 20 Mbit/s (10 Mbit/s used to run this fast)
+  const FLOW_SLOW_UNTIL = 1e6;
+  const FLOW_FAST_FROM = 20e6;
+  const FLOW_EASE = 0.45;               // seconds for a new speed to settle
   const flowHistory = { in: [], out: [] };
+  const flow = { in: { pos: 0, speed: 0, target: 0 }, out: { pos: 0, speed: 0, target: 0 } };
+  let flowFrame = 0, flowPrev = 0;
 
-  /** Linear in speed: duration falls with the rate, capped at 100 Mbit/s. */
+  /** Target dash speed in px per second; zero when nothing moves. */
+  function flowTarget(rate) {
+    if (!(rate > 0)) return 0;
+    if (rate <= FLOW_SLOW_UNTIL) return FLOW_SLOW;
+    if (rate >= FLOW_FAST_FROM) return FLOW_FAST;
+    return FLOW_SLOW + (FLOW_FAST - FLOW_SLOW)
+      * (rate - FLOW_SLOW_UNTIL) / (FLOW_FAST_FROM - FLOW_SLOW_UNTIL);
+  }
+
+  /** Seconds per dash cycle at that speed; null when the dashes stand still. */
   function flowDuration(rate) {
-    if (!(rate > 0)) return null;
-    return FLOW_FAST * (FLOW_MAX / Math.min(rate, FLOW_MAX));
+    const px = flowTarget(rate);
+    return px > 0 ? FLOW_CYCLE / px : null;
+  }
+
+  /**
+   * Both links are one SVG in CSS pixels, so the right one can bend and the
+   * dash pattern is the same on the straight run and in the curve. The script
+   * sets the path once per layout; the values hang next to it as HTML.
+   */
+  function drawPipes() {
+    const svg = typeof document.querySelector === 'function' ? document.querySelector('.diag-pipes') : null;
+    if (!svg?.setAttribute) return;
+    const box = svg.getBoundingClientRect ? svg.getBoundingClientRect() : null;
+    const w = Math.max(80, Math.round(box?.width || 320));
+    const h = Math.max(40, Math.round(box?.height || 108));
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    const cx = Math.round(w / 2);
+    const ox = cx + 12;                 // both links leave the camera side by side
+    const y = 64;                       // the branch's horizontal run, after a longer parallel stretch
+    const r = 16;                       // the bend
+    const end = Math.max(ox + r + 12, w - 24);
+    // The icon sits at the end of the run; CSS keeps it on the bend's height.
+    svg.parentElement?.style?.setProperty('--branch-y', `${y}px`);
+    const inPath = `M${cx} 0V${h}`;
+    const outPath = `M${ox} 0V${y - r}Q${ox} ${y} ${ox + r} ${y}H${end}`;
+    for (const [id, d] of [['diagBodyIn', inPath], ['diagBodyOut', outPath],
+      ['diagPipeIn', inPath], ['diagPipeOut', outPath]]) {
+      document.getElementById(id)?.setAttribute('d', d);
+    }
+  }
+
+  function setDash(kind, offset) {
+    document.getElementById(kind === 'in' ? 'diagPipeIn' : 'diagPipeOut')
+      ?.setAttribute('stroke-dashoffset', String(-Math.round(offset * 100) / 100));
+  }
+
+  /**
+   * Ease both dash speeds towards their target and advance the pattern. The
+   * easing is why a new bitrate does not jolt the dashes: the speed follows
+   * the 60 s mean instead of replacing the running animation.
+   */
+  function flowStep(dt) {
+    let moving = false;
+    for (const kind of ['in', 'out']) {
+      const f = flow[kind];
+      f.speed += (f.target - f.speed) * (dt > 0 ? 1 - Math.exp(-dt / FLOW_EASE) : 0);
+      if (Math.abs(f.target - f.speed) < 0.02) f.speed = f.target;
+      f.pos = (f.pos + f.speed * dt) % FLOW_CYCLE;
+      setDash(kind, f.pos);
+      // A fresh target keeps the loop alive even before the first step.
+      if (f.speed > 0.02 || f.target > 0.02) moving = true;
+    }
+    return moving;
+  }
+
+  function flowTick(now) {
+    flowFrame = 0;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const sheet = document.getElementById('inspector');
+    const closed = sheet && !sheet.classList.contains('open');
+    if (!streamInfoOn || hidden || calm || closed) { flowPrev = 0; return; }
+    const dt = flowPrev ? Math.min(0.2, (now - flowPrev) / 1000) : 0;
+    flowPrev = now;
+    if (flowStep(dt) && typeof requestAnimationFrame === 'function') {
+      flowFrame = requestAnimationFrame(flowTick);
+    } else {
+      flowPrev = 0;
+    }
+  }
+
+  function startFlow() {
+    if (flowFrame || typeof requestAnimationFrame !== 'function') return;
+    flowPrev = 0;
+    flowFrame = requestAnimationFrame(flowTick);
   }
 
   /** The camera's whole outgoing traffic (streams here, NAS, other viewers). */
@@ -3153,11 +3305,8 @@
     list.push({ t: now, v: Number.isFinite(rate) ? rate : 0 });
     while (list.length && list[0].t < now - FLOW_WINDOW) list.shift();
     const mean = list.reduce((sum, s) => sum + s.v, 0) / list.length;
-    const seconds = flowDuration(mean);
-    const el = $(kind === 'in' ? 'diagPipeIn' : 'diagPipeOut');
-    if (!el) return;
-    el.classList.toggle('idle', seconds == null);
-    el.style.animationDuration = seconds == null ? '' : `${Math.round(seconds * 1000) / 1000}s`;
+    flow[kind].target = flowTarget(mean);
+    startFlow();
   }
 
   function renderOutgoing() {
@@ -3165,6 +3314,24 @@
     const el = $('devTx');
     if (!el) return;
     el.textContent = rate == null ? t('net.out.none') : t('net.out.rate', { rate: formatBitrate(rate) || '0 kbit/s' });
+  }
+
+  // The lamp beside a figure is green while comfortable, orange near the limit
+  // and red beyond it; a missing value stays gray instead of claiming "ok".
+  const LOAD_LEVELS = {
+    temp: [70, 80],        // °C, the camera's internal sensor
+    cpu: [70, 90],         // percent
+    mem: [75, 90],         // percent
+    load: [0.7, 1],        // 1-minute load average per core
+  };
+
+  function setLed(id, value, warn, bad) {
+    const el = $(id);
+    if (!el) return;
+    const v = Number.isFinite(value) ? value : null;
+    el.classList.toggle('warn', v != null && v >= warn && v < bad);
+    el.classList.toggle('bad', v != null && v >= bad);
+    el.classList.toggle('unknown', v == null);
   }
 
   function renderDeviceLoad(load, now = Date.now()) {
@@ -3175,6 +3342,10 @@
     recordNet('mem', load?.mem ?? null, now);
     renderOutgoing();
     if (!load) return;
+    setLed('devTempLed', load.temp, ...LOAD_LEVELS.temp);
+    setLed('devCpuLed', load.cpu, ...LOAD_LEVELS.cpu);
+    setLed('devMemLed', load.mem, ...LOAD_LEVELS.mem);
+    setLed('devLoadLed', load.load == null ? null : load.load / load.cores, ...LOAD_LEVELS.load);
     const pct = (v) => (v == null ? '–' : `${Math.round(v)} %`);
     $('devCpu').textContent = pct(load.cpu);
     $('devMem').textContent = pct(load.mem);
@@ -3185,6 +3356,7 @@
   function updateBandwidth() {
     followTileSizes();
     updateStreamInfo();
+    visibleTiles().forEach(rememberFrameRate);
     if (!streamInfoOn) return;
     const total = totalBitrate();
     $('netRate').textContent = total > 0
@@ -3452,6 +3624,12 @@
     // a notice replaces the lock and the fill meter.
     const noCard = state.storageState === 'ready'
       && (!disk || (disk.id === 'SD_DISK' && disk.status === 'disconnected'));
+    // The disk is one figure among the load facts, so its dot carries the state:
+    // red when it cannot take recordings, orange while it is unencrypted.
+    const sick = !disk || !writableDisk(disk);
+    const unencrypted = Boolean(disk && disk.encryptionKnown && !disk.encrypted);
+    $('storageLed')?.classList.toggle('bad', sick);
+    $('storageLed')?.classList.toggle('warn', !sick && unencrypted);
     none?.classList.toggle('hidden', !noCard);
     bar?.classList.toggle('hidden', noCard || !disk);
     if (noCard) {
@@ -3516,11 +3694,13 @@
       const gb = (kb) => (kb / 1024 / 1024).toFixed(1);
       const connected = state.disks.filter((d) => d.status && d.status !== 'disconnected');
       const statusOf = (d) => (d.status !== 'ok' ? d.status : t(writableDisk(d) ? 'storage.ready' : 'storage.notWritable'));
-      // The meter above already names the main disk and its usage: here only its state,
-      // and a short line for each further disk.
-      $('storageStatus').textContent = connected.length === 1 ? statusOf(connected[0])
+      // The meter above already names the main disk and its usage. A plain
+      // "ready" is what the green dot says, so the line only carries problems
+      // (and, with several disks, the short overview).
+      const status = connected.length === 1 ? statusOf(connected[0])
         : connected.map((d) => `${diskName(d.id)}: ${statusOf(d)}${d.total > 0
           ? ' · ' + t('storage.used', { used: gb(d.total - d.free), total: gb(d.total) }) : ''}`).join(' · ');
+      $('storageStatus').textContent = status === t('storage.ready') ? '' : status;
     } catch (e) {
       state.disks = null;
       state.storageState = e.status === 401 || e.status === 403 ? 'forbidden' : 'unknown';
@@ -3563,7 +3743,8 @@
   });
   $('btnPause').addEventListener('click', togglePauseAll);
   $('btnBack').addEventListener('click', () => skipBackAll(SKIP));
-  $('btnBack5').addEventListener('click', () => skipBackAll(SKIP_SHORT));
+  $('btnFrameBack').addEventListener('click', () => stepFrame(-1));
+  $('btnFrameFwd').addEventListener('click', () => stepFrame(1));
   $('btnFwd').addEventListener('click', () => skipForwardAll(SKIP));
   $('btnPrevClip').addEventListener('click', () => stepClip(-1));
   $('btnNextClip').addEventListener('click', () => stepClip(1));
@@ -3771,8 +3952,9 @@
   // ------------------------------------------------------------ Shortcuts
 
   /**
-   * Global shortcuts only. PTZ keys (W A S D, arrows, Q / E) belong to the
-   * selected PTZ tile and live in ptz.js, so they cannot collide here.
+   * Global shortcuts only. In live view the PTZ keys (W A S D, arrows, Q / E)
+   * belong to the selected PTZ tile and are consumed in ptz.js before this;
+   * in the archive the arrows and J / L step single frames.
    */
   function resolveShortcut(ev, context = {}) {
     const key = ev.key;
@@ -3781,10 +3963,12 @@
     if (key === ' ') return 'pause';
     if (key === 'Escape') return 'escape';
     if (key === '?' || (key === '/' && ev.shiftKey)) return 'help';
-    // J / K / L as in video editors: back, pause, forward (Shift: 30 s).
-    if (key === 'j' || key === 'J') return ev.shiftKey ? 'back30' : 'back5';
+    // J / K / L as in video editors: 30 s back, pause, 30 s forward.
+    if (key === 'j' || key === 'J') return 'back30';
     if (key === 'k' || key === 'K') return 'pause';
-    if (key === 'l' || key === 'L') return ev.shiftKey ? 'forward30' : 'forward5';
+    if (key === 'l' || key === 'L') return 'forward30';
+    if (key === 'ArrowLeft') return 'frameBack';
+    if (key === 'ArrowRight') return 'frameForward';
     if (key === '+' || key === '=') return 'zoomIn';
     if (key === '-') return 'zoomOut';
     if (/^[1246]$/.test(key)) return `layout:${key}`;
@@ -3824,14 +4008,14 @@
       case 'pause':
         if (canPlay) { flashControl('btnPause'); togglePauseAll(); }
         break;
-      case 'back5':
-        if (canPlay) { flashControl('btnBack5'); skipBackAll(SKIP_SHORT); }
+      case 'frameBack':
+        if (canPlay && !sharedTime().live) { flashControl('btnFrameBack'); stepFrame(-1); }
         break;
       case 'back30':
         if (canPlay) { flashControl('btnBack'); skipBackAll(SKIP); }
         break;
-      case 'forward5':
-        if (canPlay) { flashControl('btnFwd'); skipForwardAll(SKIP_SHORT); }
+      case 'frameForward':
+        if (canPlay && !sharedTime().live) { flashControl('btnFrameFwd'); stepFrame(1); }
         break;
       case 'forward30':
         if (canPlay) { flashControl('btnFwd'); skipForwardAll(SKIP); }
@@ -3931,6 +4115,7 @@
   });
 
   window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('resize', drawPipes);
   document.querySelectorAll?.('#streamInfoSeg [data-info]').forEach((b) => {
     b.addEventListener('click', () => setStreamInfo(b.dataset.info === 'on'));
   });

@@ -6,20 +6,25 @@ Keine Zusagen, nur gesammelte Vorschläge mit dem nötigen Kontext.
 
 Stand: Das Schema in den Einstellungen zeigt Kamera, Browser und zwei grüne
 Verbindungen; die Striche laufen mit einer Geschwindigkeit, die dem gleitenden
-Mittelwert der letzten 60 s folgt (linear bis 100 Mbit/s). Die zweite Verbindung
-trägt jetzt den gesamten ausgehenden Verkehr der Kamera (`/proc/net/dev`, tx),
-nicht mehr nur den Rest nach Abzug der Browser-Streams.
+Mittelwert der letzten 60 s folgt (0 still, bis 1 Mbit/s langsam, 1–20 Mbit/s linear, darüber schnell). Die zweite Verbindung
+trägt den gesamten ausgehenden Verkehr der Kamera (`/proc/net/dev`, tx), nicht
+mehr nur den Rest nach Abzug der Browser-Streams.
+
+Stand 2026-12-02 nach Handskizze umgesetzt: Beide Leitungen starten nebeneinander
+unter der Kamera. Die linke läuft zum Browser (dort Bitrate und Ping), die rechte
+zweigt mit einer weichen Kurve nach rechts ab und endet am Netzwerk-Symbol; der
+Gesamtwert steht mittig am unteren Rand der Kamera-Karte. Beide Leitungen sind ein SVG in CSS-Pixeln, die
+Striche laufen über `stroke-dashoffset`. Die Geschwindigkeit führt eine
+rAF-Schleife mit 0,45 s Zeitkonstante an den 60-s-Mittelwert heran (0 still, bis
+1 Mbit/s langsam, 1–20 Mbit/s linear, darüber schnell); ein neuer Bitratenwert
+ruckt dadurch nicht mehr. Das Striche-Raster ist von 26 auf 12 px
+verkleinert.
 
 Offene Punkte:
 
-- **Animationen smoother machen:** Der Striche-Lauf wirkt noch hart (Rastermaß
-  26 px, Geschwindigkeitswechsel springen). Gewünscht ist ein gleichmäßigerer
-  Lauf, z. B. über ein feineres/weicheres Dash-Muster, längere Übergänge oder
-  eine andere Kopplung von Mittelwert und Laufgeschwindigkeit. Details offen.
-- **„Gesamter Verkehr“ gestalterisch umbauen:** Die Beschriftung und der Wert
-  sind umgestellt; die endgültige Darstellung wartet auf eine Handskizze.
-  Danach entscheiden, ob die zweite Leitung weiter „ins Nichts“ läuft oder ein
-  eigenes Ziel/Icon (z. B. Netzwerk/NAS) bekommt.
+- **Netzwerk-Symbol prüfen:** Ob das Symbol (drei verbundene Knoten) auf der
+  Zielhardware verständlich ist oder eher ein NAS-/Port-Symbol passt, zeigt der
+  Kameratest.
 
 ## PTZ: mehrere Home-Positionen
 

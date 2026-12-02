@@ -25,9 +25,11 @@
     <symbol id="ic-play" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z"/></symbol>
     <symbol id="ic-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></symbol>
     <symbol id="ic-back-30" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-    <symbol id="ic-back-5" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="ic-frame-back" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M14.5 8.5l-5 3.5 5 3.5z" fill="currentColor"/></symbol>
+    <symbol id="ic-frame-fwd" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.5 8.5l5 3.5-5 3.5z" fill="currentColor"/></symbol>
     <symbol id="ic-fwd-30" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-camera" viewBox="0 0 24 24"><path d="M4 7.5h3l1.6-2h6.8l1.6 2h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="ic-network" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="2.5" y="16.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="15.5" y="16.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v4M5.5 16.5v-3a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-sd" viewBox="0 0 24 24"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 3v4M12 3v4M15 3v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -379,14 +381,17 @@
           <button id="btnBack" class="round" type="button" data-i18n-title="ctl.back.title">
             <svg class="icon"><use href="#ic-back-30"/></svg><span class="step">30</span>
           </button>
-          <button id="btnBack5" class="round" type="button" data-i18n-title="ctl.back5.title">
-            <svg class="icon"><use href="#ic-back-5"/></svg><span class="step">5</span>
+          <button id="btnFrameBack" class="round" type="button" data-i18n-title="ctl.frameBack.title">
+            <svg class="icon"><use href="#ic-frame-back"/></svg>
           </button>
           </div>
           <button id="btnPause" class="round main" type="button" data-i18n-title="ctl.pause.title">
             <svg class="icon"><use id="pauseIcon" href="#ic-pause"/></svg>
           </button>
           <div class="transport-half">
+          <button id="btnFrameFwd" class="round" type="button" data-i18n-title="ctl.frameFwd.title">
+            <svg class="icon"><use href="#ic-frame-fwd"/></svg>
+          </button>
           <button id="btnFwd" class="round" type="button" data-i18n-title="ctl.fwd.title">
             <svg class="icon"><use href="#ic-fwd-30"/></svg><span class="step">30</span>
           </button>
@@ -518,70 +523,73 @@
       <div id="diagDetails" class="diag-details hidden">
       <section class="setting">
         <!-- Schematic: camera and browser as nodes, two links with the values on them. -->
-        <div id="netStatus" class="diag-flow" data-i18n-title="net.title">
+        <div id="netStatus" class="diag-flow">
           <div class="diag-card diag-card-camera">
-            <div class="diag-card-head">
+            <div class="diag-card-head" data-i18n-title="diag.camera.title">
               <svg class="icon" aria-hidden="true"><use href="#ic-camera"/></svg>
               <strong data-i18n="flow.camera">Kamera</strong>
             </div>
             <p id="deviceLoadMissing" class="muted" data-i18n="load.missing">Die Kamera liefert keine Lastwerte.</p>
             <div id="deviceLoadData" class="diag-facts hidden">
-              <div class="diag-fact">
-                <span class="diag-led" aria-hidden="true"></span>
+              <div class="diag-fact" data-i18n-title="diag.temp.title">
+                <span id="devTempLed" class="diag-led" aria-hidden="true"></span>
                 <span class="muted" data-i18n="load.tempLabel">Temperatur</span>
                 <span id="devTemp" class="diag-num">–</span>
               </div>
-              <div class="diag-fact">
-                <span class="diag-led" aria-hidden="true"></span>
+              <div class="diag-fact" data-i18n-title="diag.cpu.title">
+                <span id="devCpuLed" class="diag-led" aria-hidden="true"></span>
                 <span class="muted" data-i18n="load.cpuLabel">CPU</span>
                 <svg id="devCpuGraph" class="spark diag-spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
                 <span id="devCpu" class="diag-num">–</span>
               </div>
-              <div class="diag-fact">
-                <span class="diag-led" aria-hidden="true"></span>
+              <div class="diag-fact" data-i18n-title="diag.mem.title">
+                <span id="devMemLed" class="diag-led" aria-hidden="true"></span>
                 <span class="muted" data-i18n="load.memLabel">RAM</span>
                 <svg id="devMemGraph" class="spark diag-spark" viewBox="0 0 300 48" preserveAspectRatio="none" aria-hidden="true"><path class="spark-area"/><path class="spark-line"/></svg>
                 <span id="devMem" class="diag-num">–</span>
               </div>
-              <div class="diag-fact">
-                <span class="diag-led" aria-hidden="true"></span>
+              <div class="diag-fact" data-i18n-title="diag.load.title">
+                <span id="devLoadLed" class="diag-led" aria-hidden="true"></span>
                 <span class="muted" data-i18n="load.avgLabel">Load (1 min)</span>
                 <span id="devLoadAvg" class="diag-num">–</span>
               </div>
             </div>
-            <div class="storage-card diag-storage">
-              <div class="storage-row">
-                <svg class="icon" aria-hidden="true"><use href="#ic-sd"/></svg>
+            <div class="diag-storage">
+              <div class="diag-fact" data-i18n-title="diag.storage.title">
+                <span id="storageLed" class="diag-led" aria-hidden="true"></span>
                 <span id="storageDiskName" class="storage-name"></span>
-                <span id="storageLock" class="storage-lock hidden" data-i18n-title="storage.encrypted">
+                <span id="storageLock" class="storage-lock hidden">
                   <svg class="icon"><use id="storageLockIcon" href="#ic-lock-open"/></svg>
                 </span>
-                <span id="storageUsed" class="storage-used"></span>
+                <span id="storageUsed" class="diag-num"></span>
               </div>
-              <div id="storageBar" class="storage-bar" role="img"><span id="storageFill"></span></div>
-              <div id="storageNone" class="storage-none hidden">
+              <div id="storageBar" class="storage-bar diag-storage-detail" role="img" data-i18n-title="diag.storage.bar"><span id="storageFill"></span></div>
+              <div id="storageNone" class="storage-none diag-storage-detail hidden">
                 <svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg>
                 <span data-i18n="storage.noCard">Keine SD-Karte erkannt</span>
               </div>
-              <div id="storageStatus" class="storage muted"></div>
+              <div id="storageStatus" class="storage diag-storage-detail muted"></div>
             </div>
+            <!-- The whole outgoing traffic sits where the branch to the network leaves. -->
+            <div class="diag-total"><span id="devTx" data-i18n="net.out.none" data-i18n-title="diag.total.title">–</span></div>
           </div>
           <div class="diag-links">
-            <span id="diagPipeIn" class="diag-pipe diag-pipe-in" aria-hidden="true"></span>
-            <span id="diagPipeOut" class="diag-pipe diag-pipe-out" aria-hidden="true"></span>
+            <svg class="diag-pipes" aria-hidden="true">
+              <path id="diagBodyIn" class="diag-pipe-body"/>
+              <path id="diagBodyOut" class="diag-pipe-body"/>
+              <path id="diagPipeIn" class="diag-pipe"/>
+              <path id="diagPipeOut" class="diag-pipe"/>
+            </svg>
             <span class="diag-link-values diag-link-in">
-              <span class="net-value">
+              <span id="netRate" data-i18n="net.rate.none" data-i18n-title="diag.rate.title">–</span>
+              <span class="net-value" data-i18n-title="diag.ping.title">
                 <span id="netPing" data-i18n="net.ping.none">Ping –</span>
                 <span id="pingWarn" class="ping-warn hidden" role="img"><svg class="icon" aria-hidden="true"><use href="#ic-warning"/></svg></span>
               </span>
-              <span id="netRate" data-i18n="net.rate.none">↓ –</span>
             </span>
-            <span class="diag-link-values diag-link-out">
-              <span id="devTx" data-i18n="net.out.none">–</span>
-              <span class="muted diag-caption" data-i18n="net.out">gesamter Verkehr</span>
-            </span>
+            <svg class="icon diag-out-icon" aria-hidden="true" data-i18n-title="diag.network.title"><use href="#ic-network"/></svg>
           </div>
-          <div class="diag-card diag-card-viewer">
+          <div class="diag-card diag-card-viewer" data-i18n-title="diag.browser.title">
             <svg class="icon" aria-hidden="true"><use href="#ic-screen"/></svg>
             <strong data-i18n="flow.viewer">Browser</strong>
           </div>
@@ -612,8 +620,8 @@
       <section>
         <div class="setting-title" data-i18n="help.playback">Wiedergabe</div>
         <p><kbd>K</kbd> <kbd>Space</kbd> <span data-i18n="help.pause">Pause / Weiter</span></p>
-        <p><kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step5">5 s zurück / vor</span></p>
-        <p><kbd>Shift</kbd> <kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step30">30 s zurück / vor</span></p>
+        <p><kbd>←</kbd> <kbd>→</kbd> <span data-i18n="help.frame">Ein Bild zurück / vor (Archiv)</span></p>
+        <p><kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step30">30 s zurück / vor</span></p>
       </section>
       <section>
         <div class="setting-title" data-i18n="help.view">Ansicht</div>

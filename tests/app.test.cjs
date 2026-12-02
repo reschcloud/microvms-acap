@@ -14,6 +14,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
+    flow, flowStep, flowTarget,
     compareVersions, renderUpdate, checkForUpdate };
 })();`);
 
@@ -299,19 +300,27 @@ test('network status sums stream bitrates and pings the camera', async () => {
   app.updateBandwidth();
   assert.match(app.element('netRate').textContent, /4\.0 Mbit\/s/);
 
-  // The animation follows the 60 s mean, linearly up to 100 Mbit/s.
-  const pipe = app.element('diagPipeIn');
-  assert.equal(pipe.classList.contains('idle'), false);
-  assert.equal(pipe.style.animationDuration, '3.75s', '4 Mbit/s mean');
+  // The dashes follow the 60 s mean: slow, linear from 1 to 20 Mbit/s, fast above.
+  assert.equal(app.flowTarget(0), 0);
+  assert.equal(app.flowTarget(0.5e6), 8, 'slow up to 1 Mbit/s');
+  assert.equal(app.flowTarget(1e6), 8);
+  assert.equal(app.flowTarget(10.5e6), 38, 'linear from 1 to 20 Mbit/s');
+  assert.equal(app.flowTarget(20e6), 68, 'fast from 20 Mbit/s, the old speed at 10');
+  assert.equal(app.flowTarget(100e6), 68, 'stays fast above 20 Mbit/s');
   assert.equal(app.flowDuration(0), null);
-  assert.equal(app.flowDuration(25e6), 0.6);
-  assert.equal(app.flowDuration(50e6), 0.3);
-  assert.equal(app.flowDuration(100e6), 0.15);
-  assert.equal(app.flowDuration(150e6), 0.15, 'capped at 100 Mbit/s');
+  assert.equal(app.flowDuration(20e6), 12 / 68);
+  assert.ok(Math.abs(app.flow.in.target - 17.474) < 0.01, '4 Mbit/s mean');
+  assert.equal(app.flow.out.target, 0, 'no camera sample yet');
 
-  app.state.tiles[0].pipeline.bitrate = 6_000_000;   // 7.5 Mbit/s now; mean 5.75
+  // A new speed is eased in, not swapped in: the jump never reaches the dashes.
+  app.flowStep(0.45);
+  assert.ok(app.flow.in.speed > 0 && app.flow.in.speed < 17.474, 'eased, not jumped');
+  for (let i = 0; i < 40; i += 1) app.flowStep(0.2);
+  assert.ok(Math.abs(app.flow.in.speed - 17.474) < 0.01, 'settles on the target');
+
+  app.state.tiles[0].pipeline.bitrate = 6_000_000;   // 7.5 Mbit/s now; the mean is 5.75
   app.updateBandwidth();
-  assert.equal(pipe.style.animationDuration, '2.609s');
+  assert.equal(app.flow.in.target, 23);
 
   app.requests.length = 0;
   await app.updatePing();
@@ -390,6 +399,32 @@ test('the storage meter visualizes usage and shows an encrypted lock', async () 
   assert.match(app.element('storageUsed').textContent, /storage\.used/);
   assert.equal(app.element('storageNone').classList.contains('hidden'), true);
   assert.equal(app.element('storageBar').classList.contains('hidden'), false);
+  // A ready disk needs no words: the green dot and the green lock say it.
+  assert.equal(app.element('storageStatus').textContent, '');
+  assert.equal(app.element('storageLed').classList.contains('warn'), false);
+  assert.equal(app.element('storageLed').classList.contains('bad'), false);
+});
+
+test('an unencrypted or missing disk colours the storage dot orange or red', async () => {
+  const app = await browser();
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) {
+      return listDisks(xml('disk', {
+        diskid: 'SD_DISK', status: 'OK', totalsize: '1000', freesize: '400', diskencrypted: 'false',
+      }));
+    }
+  });
+  await app.loadStorage();
+  assert.equal(app.element('storageLed').classList.contains('warn'), true, 'unencrypted: orange');
+  assert.equal(app.element('storageLed').classList.contains('bad'), false);
+  assert.equal(app.element('storageLock').classList.contains('unencrypted'), true);
+
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) return listDisks();
+  });
+  await app.loadStorage();
+  assert.equal(app.element('storageLed').classList.contains('bad'), true, 'no card: red');
+  assert.equal(app.element('storageLed').classList.contains('warn'), false);
 });
 
 test('an update check marks the settings button and links the release', async () => {
@@ -446,7 +481,7 @@ test('a missing SD card replaces the lock and the fill meter with a notice', asy
 
 test('without any recordings the transport and the archive entry stay disabled', async () => {
   const app = await browser();
-  const transport = ['btnPause', 'btnBack', 'btnBack5', 'btnFwd', 'btnPrevClip', 'btnNextClip'];
+  const transport = ['btnPause', 'btnBack', 'btnFrameBack', 'btnFrameFwd', 'btnFwd', 'btnPrevClip', 'btnNextClip'];
   const disabled = (id) => app.element(id).disabled;
 
   app.route(() => recordings(0));
@@ -455,15 +490,21 @@ test('without any recordings the transport and the archive entry stay disabled',
   assert.equal(disabled('btnArchive'), true, 'no archive without footage');
   assert.equal(disabled('btnLive'), false, 'live always works');
 
-  // With footage the playback controls come back; forward stays off in live.
+  // With footage the playback controls come back; the forward and frame steps
+  // wait for the archive, because live is already "now".
   app.route(() => recordings(1, recording('r1', fixtureTime, fixtureTime + 60000)));
   await app.refreshRecordings();
   assert.equal(disabled('btnPause'), false);
-  assert.equal(disabled('btnBack5'), false);
   assert.equal(disabled('btnPrevClip'), false);
   assert.equal(disabled('btnArchive'), false);
-  assert.equal(disabled('btnFwd'), true);
-  assert.equal(disabled('btnNextClip'), true);
+  for (const id of ['btnFwd', 'btnNextClip', 'btnFrameBack', 'btnFrameFwd']) {
+    assert.equal(disabled(id), true, `${id} in live`);
+  }
+
+  await app.playAt(fixtureTime + 5000);
+  for (const id of ['btnFwd', 'btnNextClip', 'btnFrameBack', 'btnFrameFwd']) {
+    assert.equal(disabled(id), false, `${id} in the archive`);
+  }
 });
 
 test('playback shortcuts flash the button they stand for', async () => {
@@ -472,13 +513,16 @@ test('playback shortcuts flash the button they stand for', async () => {
     defaultPrevented: false, preventDefault() {}, target: {}, ...props,
   }));
   app.state.hasRecordings = true;
+  app.state.tiles[0].mode = 'playback';            // frame steps live in the archive
 
   keydown({ key: ' ' });
   assert.equal(app.element('btnPause').classList.contains('key-flash'), true, 'space');
+  keydown({ key: 'ArrowLeft' });
+  assert.equal(app.element('btnFrameBack').classList.contains('key-flash'), true, 'arrow left');
+  keydown({ key: 'ArrowRight' });
+  assert.equal(app.element('btnFrameFwd').classList.contains('key-flash'), true, 'arrow right');
   keydown({ key: 'j' });
-  assert.equal(app.element('btnBack5').classList.contains('key-flash'), true, 'j');
-  keydown({ key: 'J', shiftKey: true });
-  assert.equal(app.element('btnBack').classList.contains('key-flash'), true, 'shift+j');
+  assert.equal(app.element('btnBack').classList.contains('key-flash'), true, 'j');
   keydown({ key: 'l' });
   assert.equal(app.element('btnFwd').classList.contains('key-flash'), true, 'l');
 
@@ -495,9 +539,9 @@ test('shortcut resolution and theater mode follow the desktop rules', async () =
   const app = await browser();
   assert.equal(app.resolveShortcut({ key: ' ' }, {}), 'pause');
   assert.equal(app.resolveShortcut({ key: ' ' }, { button: true }), null);
-  // The arrow keys belong to PTZ now (ptz.js), not to the timeline.
-  assert.equal(app.resolveShortcut({ key: 'ArrowLeft' }, {}), null);
-  assert.equal(app.resolveShortcut({ key: 'ArrowLeft', shiftKey: true }, {}), null);
+  // Arrows step frames here; in live PTZ consumes them first (ptz.js).
+  assert.equal(app.resolveShortcut({ key: 'ArrowLeft' }, {}), 'frameBack');
+  assert.equal(app.resolveShortcut({ key: 'ArrowRight' }, {}), 'frameForward');
   // Only the documented set stays global; the PTZ keys are handled in ptz.js.
   for (const key of ['e', 's', 'a', 'f', 'p', 'n', 't', 'w', 'q', 'd']) {
     assert.equal(app.resolveShortcut({ key }, {}), null, key);
@@ -514,10 +558,10 @@ test('shortcut resolution and theater mode follow the desktop rules', async () =
   assert.equal(app.resolveShortcut({ key: '+' }, {}), 'zoomIn');
   assert.equal(app.resolveShortcut({ key: '-' }, {}), 'zoomOut');
   assert.equal(app.resolveShortcut({ key: 'j', altKey: true }, {}), null);
-  assert.equal(app.resolveShortcut({ key: 'j' }, {}), 'back5');
+  assert.equal(app.resolveShortcut({ key: 'j' }, {}), 'back30');
   assert.equal(app.resolveShortcut({ key: 'J', shiftKey: true }, {}), 'back30');
   assert.equal(app.resolveShortcut({ key: 'k' }, {}), 'pause');
-  assert.equal(app.resolveShortcut({ key: 'l' }, {}), 'forward5');
+  assert.equal(app.resolveShortcut({ key: 'l' }, {}), 'forward30');
   assert.equal(app.resolveShortcut({ key: 'L', shiftKey: true }, {}), 'forward30');
 
   app.state.channelCount = 2;
@@ -1151,40 +1195,48 @@ test('an ambiguous lookup offers explicit playback and exports only the opened r
   assert.equal(app.state.manualRecording, null);
 });
 
-test('playback controls use inline icons and a 5 s step button', async () => {
+test('playback controls use inline icons and frame-step buttons', async () => {
   const html = readFileSync(require.resolve('../app/html/index.html'), 'utf8');
   const strings = readFileSync(require.resolve('../app/html/i18n.js'), 'utf8');
-  assert.match(html, /id="btnBack5"/);
+  assert.match(html, /id="btnFrameBack"/);
+  assert.match(html, /id="btnFrameFwd"/);
+  assert.match(html, /<symbol id="ic-frame-back"/);
   assert.match(html, /<symbol id="ic-pause"/);
   assert.match(html, /id="pauseIcon"[^>]*href="#ic-pause"/);
+  assert.doesNotMatch(html, /id="btnBack5"/, 'the 5 s jumps are gone');
   assert.doesNotMatch(html, /[⏪⏸⏩⏭📷]/u);
   assert.doesNotMatch(strings, /[⏪⏸⏩⏭📷]/u);
 });
 
-test('the 5 s step button seeks five seconds before the shown time', async () => {
+test('the frame-step buttons move the paused picture by one frame', async () => {
   const app = await browser();
   app.route(() => recordings(1, recording('daily', fixtureTime, fixtureTime + 60000)));
   await app.playAt(fixtureTime + 20000);
-  assert.equal(app.state.mode, 'playback');
-  app.requests.length = 0;
-  app.element('btnBack5').events.click();
-  await tick();
-  const starttime = new Date(fixtureTime + 15000).toISOString().replace('.000Z', 'Z');
-  assert.ok(app.requests.some((u) => u.searchParams.get('starttime') === starttime),
-    app.requests.map((u) => u.search).join('\n'));
+  const tile = app.state.tiles[0];
+  tile.baseCt = 10;                               // media 10 s maps to the requested time
+  tile.video.currentTime = 10;
+  const frame = 1 / 25;                           // no stream rate reported: 25 fps
+
+  app.element('btnFrameFwd').events.click();
+  assert.equal(app.state.mode, 'paused', 'a step shows a still picture');
+  assert.ok(Math.abs(tile.video.currentTime - (10 + frame)) < 1e-9);
+  assert.equal(tile.pausedAt, fixtureTime + 20000 + 40);
+
+  app.element('btnFrameBack').events.click();
+  assert.ok(Math.abs(tile.video.currentTime - 10) < 1e-9);
+  assert.equal(tile.pausedAt, fixtureTime + 20000);
 });
 
-test('the 5 s step from live view lands in playback instead of staying live', async () => {
+test('the frame step does not pull live view into the archive', async () => {
   const app = await browser();
   app.route(() => recordings(1, recording('daily', Date.now() - 120000, Date.now() - 60000)));
   await app.playAt(Date.now());
   assert.equal(app.state.mode, 'live');
-  app.requests.length = 0;
-  app.element('btnBack5').events.click();
-  await tick();
-  assert.equal(app.state.mode, 'paused'); // no usable option => held, but not live
-  assert.ok(app.requests.some((u) => u.pathname.endsWith('/record/list.cgi')));
-  assert.ok(app.state.pendingSeek == null);
+  assert.equal(app.element('btnFrameBack').disabled, true);
+  app.win.document.events.keydown.forEach((fn) => fn({
+    defaultPrevented: false, preventDefault() {}, target: {}, key: 'ArrowLeft',
+  }));
+  assert.equal(app.state.mode, 'live');
 });
 
 test('a channel range export still refuses ambiguous footage without an explicit selection', async () => {
@@ -1422,6 +1474,14 @@ test('one text size: the stylesheet sets no other font size than the shared toke
   // The only exception is the step number drawn inside the skip icons.
   assert.deepEqual([...new Set(sizes)].sort(), ['11px', 'var(--fs)']);
   assert.match(css, /--fs:\s*15px/);
+});
+
+test('one weight: the stylesheet only uses the shared weight token', () => {
+  const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
+  const weights = [...css.matchAll(/font-weight:\s*([^;]+);/g)].map((m) => m[1].trim());
+  // The only exception is the step number drawn inside the skip icons.
+  assert.deepEqual([...new Set(weights)].sort(), ['700', 'var(--fw)']);
+  assert.match(css, /--fw:\s*600/);
 });
 
 test('further export parts are offered as visible links in the export bar', async () => {
@@ -1953,6 +2013,46 @@ test('diagnostics show the camera load from stats.json under Device', async () =
   assert.equal(app.element('deviceLoadData').classList.contains('hidden'), true);
 });
 
+test('load dots turn orange near a limit and red beyond it', async () => {
+  const app = await browser();
+  const sample = (over) => JSON.stringify({
+    t: 1000, cpu: 235, cores: 4, load1: 0.42, memTotal: 1000000, memAvailable: 400000,
+    temp: 51500, rx: 0, tx: 1000000, ...over,
+  });
+  let current = sample({});
+  app.route((url) => (url.pathname.endsWith('/stats.json') ? current : undefined));
+  app.setStreamInfo(true);
+  await new Promise((r) => setTimeout(r, 0));       // the fetch from switching on settles
+  await app.updateDeviceLoad();
+  const level = (id) => ({
+    warn: app.element(id).classList.contains('warn'),
+    bad: app.element(id).classList.contains('bad'),
+    unknown: app.element(id).classList.contains('unknown'),
+  });
+  for (const id of ['devTempLed', 'devCpuLed', 'devMemLed', 'devLoadLed']) {
+    assert.deepEqual(level(id), { warn: false, bad: false, unknown: false }, id);
+  }
+
+  // 72 °C, 75 % CPU, 90 % RAM, 0.8 load per core: warm, but only the RAM is at its limit.
+  current = sample({ t: 2000, temp: 72000, cpu: 750, memAvailable: 100000, load1: 3.2 });
+  await app.updateDeviceLoad();
+  assert.deepEqual(level('devTempLed'), { warn: true, bad: false, unknown: false });
+  assert.deepEqual(level('devCpuLed'), { warn: true, bad: false, unknown: false });
+  assert.deepEqual(level('devMemLed'), { warn: false, bad: true, unknown: false });
+  assert.deepEqual(level('devLoadLed'), { warn: true, bad: false, unknown: false });
+
+  current = sample({ t: 3000, temp: 85000, cpu: 950, memAvailable: 50000, load1: 4.5 });
+  await app.updateDeviceLoad();
+  for (const id of ['devTempLed', 'devCpuLed', 'devMemLed', 'devLoadLed']) {
+    assert.equal(app.element(id).classList.contains('bad'), true, id);
+  }
+
+  // A value the camera does not report stays gray instead of turning green.
+  current = sample({ t: 4000, temp: null });
+  await app.updateDeviceLoad();
+  assert.equal(app.element('devTempLed').classList.contains('unknown'), true);
+});
+
 test('the outgoing link shows the camera\'s whole outgoing traffic', async () => {
   const app = await browser();
   let sample = { t: 1000, cpu: 235, cores: 2, load1: 0.42, memTotal: 1000000, memAvailable: 400000, temp: 51500, rx: 0, tx: 1000000 };
@@ -1977,13 +2077,12 @@ test('the flow stops when the moving average is zero and follows new traffic', a
   const app = await browser();
   app.setStreamInfo(true);
   app.updateBandwidth();                             // no stream: mean 0
-  const pipe = app.element('diagPipeIn');
-  assert.equal(pipe.classList.contains('idle'), true);
+  assert.equal(app.flow.in.target, 0);
 
   app.state.tiles[0].pipeline.bitrate = 10_000_000;
   app.updateBandwidth();                             // mean of 0 and 10 = 5 Mbit/s
-  assert.equal(pipe.classList.contains('idle'), false);
-  assert.equal(pipe.style.animationDuration, '3s');
+  assert.ok(Math.abs(app.flow.in.target - 20.632) < 0.01);
+  assert.equal(app.flowStep(0.45), true, 'a target above zero keeps the loop alive');
 });
 
 test('on a phone only the active tile streams; the pager hands the stream over', async () => {

@@ -16,7 +16,7 @@
 
 ## UI conventions
 
-- One text size: every rule uses `var(--fs)` (15 px); hierarchy comes from weight and color. A test enforces this. The canvas draws with the same size (`FONT_PX` in `app.js`).
+- One text size and one weight: every rule uses `var(--fs)` (15 px) and `var(--fw)` (600, bold like a car dashboard); hierarchy comes from color and the muted token. Tests enforce both. The canvas draws with the same size and weight (`FONT_PX`, `FONT_WEIGHT` in `app.js`).
 - Dark and light theme share all rules and differ only in the tokens of `:root[data-theme="dark"|"light"]`. New colors need a token in both blocks; the timeline canvas reads `--tl-*`, `--continuous`, `--triggered`, `--sel`, `--line`, `--muted` and `--live` via `readColors()`.
 - `LANE_TOP`/`LANE_HEIGHT` in `app.js` must match the `.tl-label` heights in `style.css`.
 - Keep the main view minimal: secondary status belongs in the settings sheet (`#inspector`), see ADR 0013.
