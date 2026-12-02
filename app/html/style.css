@@ -854,7 +854,10 @@ video.ptz-active { cursor: crosshair; touch-action: none; }
 .tooltip {
   position: fixed;
   z-index: 80;
-  max-width: 300px;
+  /* Grow with the text; without this a tooltip near the window edge shrinks to
+     the few pixels left of it and wraps every word. */
+  width: max-content;
+  max-width: min(300px, calc(100vw - 16px));
   padding: 6px 12px;
   border-radius: 8px;
   background: var(--text);
