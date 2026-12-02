@@ -3396,8 +3396,8 @@
       if (!el) continue;
       el.classList.toggle('hidden', !slow);
       if (!slow) continue;
-      el.title = text;
-      el.setAttribute('aria-label', text);
+      // Only the app's tooltip: a native title would pop up a second one.
+      setTip(el, text);
     }
   }
 
@@ -3667,8 +3667,7 @@
     lockIcon.setAttribute('href', disk.encrypted ? '#ic-lock' : '#ic-lock-open');
     const lockText = t(disk.encrypted ? 'storage.encrypted' : 'storage.unencrypted');
     lock.setAttribute('aria-label', lockText);
-    lock.setAttribute('data-tip', lockText);
-    lock.title = lockText;
+    lock.setAttribute('data-tip', lockText);   // the app's tooltip; no native title
   }
 
   async function loadStorage() {

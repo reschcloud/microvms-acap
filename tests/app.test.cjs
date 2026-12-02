@@ -61,10 +61,14 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
           toggle: (c, on) => on ? classes.add(c) : classes.delete(c),
         },
         addEventListener(type, fn) { this.events[type] = fn; },
+        attributes: {},
+        setAttribute(key, value) { this.attributes[key] = String(value); },
+        getAttribute(key) { return this.attributes[key] ?? null; },
+        removeAttribute(key) { delete this.attributes[key]; },
         appendChild: (n) => children.push(n), replaceChildren: () => { children.length = 0; },
         getContext: () => canvasContext,
         toDataURL: () => 'data:image/jpeg;base64,mock',
-        play: async () => {}, pause() {}, setAttribute() {}, setPointerCapture() {},
+        play: async () => {}, pause() {}, setPointerCapture() {},
       });
     }
     return nodes.get(id);
@@ -337,7 +341,8 @@ test('a ping above 250 ms marks the settings icon, the diagnostics switch and th
   assert.deepEqual(hidden(), [true, true, true]);
   app.setPingWarning(251);
   assert.deepEqual(hidden(), [false, false, false]);
-  assert.match(app.element('pingWarn').title, /net\.slow/);
+  assert.match(app.element('pingWarn').getAttribute('aria-label'), /net\.slow/);
+  assert.equal(app.element('pingWarn').getAttribute('title'), null, 'no second, native tooltip');
   // Exactly 250 ms is still fine; only a value above it warns.
   app.setPingWarning(250);
   assert.deepEqual(hidden(), [true, true, true]);
