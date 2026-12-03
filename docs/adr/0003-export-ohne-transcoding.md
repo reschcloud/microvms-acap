@@ -1,6 +1,6 @@
 # ADR 0003: Export ohne Transcoding, mit Rückfall auf Einzeldateien
 
-**Status:** Bestehend
+**Status:** Bestehend; der Rückfall auf Einzeldateien und die Exportoptionen sind durch ADR 0018 ersetzt.
 
 ## Kontext
 

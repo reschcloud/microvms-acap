@@ -1,0 +1,30 @@
+# Legacy ACAP 3 package for AXIS OS 9.70+ (SDK 3.1, package.conf).
+# The app itself is shell/HTML only; the SDK image supplies create-package.sh.
+ARG SDK_IMAGE=axisecp/acap-sdk:3.1-aarch64
+FROM ${SDK_IMAGE}
+
+ARG ARCH=aarch64
+ARG REQEMBDEVVERSION=3.0
+
+COPY ./app /opt/app/
+COPY ./legacy/Makefile /opt/app/Makefile
+COPY ./legacy/package.conf.in /opt/app/package.conf.in
+
+WORKDIR /opt/app
+RUN set -e; \
+    v=$(sed -n 's/.*"version": "\([0-9.]*\)".*/\1/p' manifest.json | head -1); \
+    major=${v%%.*}; rest=${v#*.}; minor=${rest%%.*}; micro=${rest#*.}; \
+    sed -E -i "s#(href=\"|src=\")([a-z0-9./_-]*\.(css|js))\"#\1\2?v=$v\"#g" html/index.html; \
+    grep -q "style.css?v=$v" html/index.html; \
+    sed -e "s/__ARCH__/$ARCH/g" \
+        -e "s/__REQ__/$REQEMBDEVVERSION/g" \
+        -e "s/__MAJOR__/$major/g" \
+        -e "s/__MINOR__/$minor/g" \
+        -e "s/__MICRO__/$micro/g" \
+        package.conf.in > package.conf; \
+    rm -f package.conf.in; \
+    : > param.conf; \
+    . /opt/axis/acapsdk/environment-setup*; \
+    create-package.sh; \
+    rm -f Makefile; \
+    ls -l *.eap

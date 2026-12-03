@@ -1,7 +1,8 @@
 # ADR 0013: Calm dashboard UI, light mode, and a kept shared time
 
 **Status:** Accepted, implemented (2026-11-27). Supersedes the sidebar and tile
-styling parts of ADR 0010 and the "store audio as off" rule of ADR 0011.
+styling parts of ADR 0010 and the "store audio as off" rule of ADR 0011. The
+export-mode and clip-list parts are superseded by ADR 0018.
 
 ## Context
 

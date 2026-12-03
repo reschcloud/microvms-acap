@@ -2220,6 +2220,31 @@
   const selectionActive = () => state.selStart != null && state.selEnd != null
     && Math.max(state.selStart, state.selEnd) > Math.min(state.selStart, state.selEnd);
 
+  /** The channels whose checkbox is set in the export bar. */
+  function selectedExportChannels() {
+    return timelineChannels().filter((channel) => exportChecked(channel));
+  }
+
+  /**
+   * Recordings and footage inside [a, b] across the selected channels, or null
+   * while the timeline has not loaded them. The gap between recordings is not
+   * part of the export, so it must not count as its duration.
+   */
+  function selectionStats(a, b) {
+    const sources = state.manualRecording
+      ? [state.manualRecording]
+      : selectedExportChannels().map((channel) => state.recordingsByChannel.get(channel)?.recs ?? null);
+    if (!sources.length || sources.some((recs) => recs == null)) return null;
+    let count = 0;
+    let duration = 0;
+    for (const recs of sources) {
+      const chosen = planExport(recs.filter((r) => r.start < b && recStop(r) > a), a, b);
+      count += chosen.length;
+      for (const part of chosen) duration += part.e - part.s;
+    }
+    return { count, duration };
+  }
+
   function renderTimelineLabels(lanes) {
     const box = $('tlLabels');
     box.replaceChildren();
@@ -2237,6 +2262,7 @@
         input.checked = exportChecked(lane.channel);
         input.addEventListener('change', () => {
           state.exportChannels.set(lane.channel, input.checked);
+          resetExportResult();
           renderSelectionBar();
         });
         row.appendChild(input);
@@ -2267,38 +2293,32 @@
     const warning = $('selWarn');
     warning.classList.add('hidden');
     if (!active) {
-      $('selRange').textContent = mode ? t('exp.selectHint') : '';
+      $('selTime').textContent = mode ? t('exp.selectHint') : '';
+      $('selStats').textContent = '';
       $('btnExport').disabled = mode || Boolean(exportAbort);
       return;
     }
     const a = Math.min(state.selStart, state.selEnd);
     const b = Math.max(state.selStart, state.selEnd);
-    $('selRange').textContent = `${fmtDateTime(a)} – ${fmtTime(b)} · ${fmtDuration(b - a)}`;
+    const stats = selectionStats(a, b);
+    $('selTime').textContent = `${fmtDateTime(a)} – ${fmtTime(b)}`;
+    $('selStats').textContent = stats ? t('exp.footage', { n: stats.count, d: fmtDuration(stats.duration) }) : '';
 
-    const channels = timelineChannels().filter((channel) => exportChecked(channel));
-    const footage = (b - a) * channels.length;
-    if (footage > LONG_EXPORT) {
-      warning.textContent = t('exp.long', { d: fmtDuration(footage) });
+    const channels = selectedExportChannels();
+    if (stats && stats.duration > LONG_EXPORT) {
+      warning.textContent = t('exp.long', { d: fmtDuration(stats.duration) });
       warning.classList.remove('hidden');
     }
-    $('btnExport').disabled = Boolean(exportAbort) || !channels.length;
+    $('btnExport').disabled = Boolean(exportAbort) || !channels.length
+      || (stats != null && stats.count === 0);
   }
 
   /**
-   * "Export" opens a frame from one minute before to one minute after the playhead
-   * (never past now); its edges and body can be dragged. Leaving drops the frame.
+   * "Export" turns on range selection. It leaves the timeline exactly where it
+   * is; dragging then draws a new range instead of panning the view.
    */
   function setSelectMode(on) {
     state.selectMode = on;
-    if (on && !selectionActive()) {
-      const now = nowCamera();
-      const at = Math.min(Math.round(activeTile().waitingFor ? sharedClockTime() : currentWall()), now);
-      state.selStart = at - MIN;
-      state.selEnd = Math.min(at + MIN, now);
-      // Zoom so that the frame is wide enough to grab its edges.
-      setView(at - 5 * MIN, at + 5 * MIN);
-      syncSelectionInputs();
-    }
     if (!on && selectionActive()) clearSelection();
     syncTimelineMode();
     resizeCanvas();               // labels gain or lose their export checkboxes
@@ -2709,16 +2729,16 @@
     draw();
   }
 
-  const FRAME_CURSORS = { start: 'ew-resize', end: 'ew-resize', move: 'move', playhead: 'col-resize' };
+  const FRAME_CURSORS = { start: 'ew-resize', end: 'ew-resize', move: 'move', select: 'crosshair', playhead: 'col-resize' };
 
   const playheadHit = (x) => Math.abs(x - xOf(playheadTime())) <= EDGE_PX;
 
-  /** What a press at x grabs: export frame edge, the playhead, the frame body, or the view. */
+  /** What a press at x grabs: frame edge/body, a new selection, playhead, or the view. */
   function grabAt(x) {
     const part = frameHit(x);
-    if (part === 'start' || part === 'end') return part;
-    if (playheadHit(x)) return 'playhead';
     if (part) return part;
+    if (state.selectMode) return 'select';
+    if (playheadHit(x)) return 'playhead';
     return timelineCompact() ? 'none' : 'pan';     // the live strip stays on today
   }
 
@@ -2728,6 +2748,7 @@
     drag = {
       id: ev.pointerId, x0: ev.offsetX, view0: [state.viewStart, state.viewEnd],
       moved: false, mode: grabAt(ev.offsetX),
+      anchor: Math.min(Math.round(tOf(ev.offsetX)), nowCamera()),
       frame0: [Math.min(state.selStart, state.selEnd), Math.max(state.selStart, state.selEnd)],
     };
   });
@@ -2746,6 +2767,12 @@
     if (drag.mode === 'pan') setView(drag.view0[0] - dt, drag.view0[1] - dt);
     else if (drag.mode === 'playhead') {
       state.scrubTime = Math.min(Math.round(tOf(ev.offsetX)), nowCamera());
+      draw();
+    } else if (drag.mode === 'select') {
+      const t = Math.min(Math.round(tOf(ev.offsetX)), nowCamera());
+      state.selStart = Math.min(drag.anchor, t);
+      state.selEnd = Math.max(drag.anchor, t);
+      syncSelectionInputs();
       draw();
     } else if (drag.mode !== 'none') editFrame(drag.mode, drag.frame0, dt);
   });
@@ -2801,6 +2828,24 @@
 
   // ------------------------------------------------------------ Export
 
+  function clearExportHint() {
+    const hint = $('expHint');
+    hint.textContent = '';
+    hint.classList.add('hidden');
+  }
+
+  function showExportHint() {
+    const hint = $('expHint');
+    hint.textContent = t('exp.multiFormat');
+    hint.classList.remove('hidden');
+  }
+
+  function resetExportResult() {
+    if (exportAbort) return;
+    $('expInfo').textContent = '';
+    clearExportHint();
+  }
+
   function syncSelectionInputs() {
     if (state.selStart == null || state.selEnd == null) return;
     const a = Math.min(state.selStart, state.selEnd);
@@ -2808,6 +2853,8 @@
     $('expStart').value = toLocalInput(a);
     $('expEnd').value = toLocalInput(b);
     dragExportRange = { a, b, startInput: $('expStart').value, endInput: $('expEnd').value };
+    // A changed range invalidates the previous export summary.
+    resetExportResult();
     renderSelectionBar();
   }
 
@@ -2815,8 +2862,11 @@
     const [a, b] = selectedExportRange();
     state.selStart = Number.isFinite(a) && b > a ? a : null;
     state.selEnd = state.selStart == null ? null : b;
-    if (!exportAbort) $('expInfo').textContent = Number.isFinite(a) && Number.isFinite(b) && b <= a
-      ? t('exp.endBeforeStart') : '';
+    if (!exportAbort) {
+      $('expInfo').textContent = Number.isFinite(a) && Number.isFinite(b) && b <= a
+        ? t('exp.endBeforeStart') : '';
+      clearExportHint();
+    }
     renderSelectionBar();
     draw();
   }
@@ -2826,6 +2876,7 @@
     dragExportRange = null;
     $('expStart').value = $('expEnd').value = '';
     $('expInfo').textContent = '';
+    clearExportHint();
     renderSelectionBar();
     draw();
   }
@@ -2843,7 +2894,7 @@
 
   let exportAbort = null;
 
-  function exportUrl(c, name, pw) {
+  function exportUrl(c, name) {
     const p = new URLSearchParams({
       schemaversion: '1',
       recordingid: c.r.id,
@@ -2853,44 +2904,20 @@
       stoptime: isoUtc(c.e),
       filename: name,
     });
-    if (pw) { p.set('password', pw); p.set('encryptionformat', 'zip-aes256'); }
     return `/axis-cgi/record/export/exportrecording.cgi?${p}`;
   }
 
-  /** Every part as its own download (fallback / password). */
-  async function exportSeparate(chosen, base, pw, { auto = true, includeAudio = true, signal, clipChannel, label = '' } = {}) {
-    const list = $('expLinks');
-    if (!pw && !includeAudio) {
-      // No camera-side audio filter: remux each part in the browser and drop
-      // the audio track (no transcoding).
-      for (let i = 0; i < chosen.length; i++) {
-        const suffix = chosen.length === 1 ? '' : `_${pad(i + 1, String(chosen.length).length)}`;
-        await exportMerged([chosen[i]], `${base}${suffix}`, signal, clipChannel, {
-          auto: auto && i === 0, includeAudio: false, label,
-        });
-      }
-      return;
-    }
-    chosen.forEach((c, i) => {
-      const suffix = chosen.length === 1 ? '' : `_${pad(i + 1, String(chosen.length).length)}`;
-      const url = exportUrl(c, `${base}_${fmtStamp(c.s)}${suffix}`, pw);
-      const li = document.createElement('li');
-      const link = document.createElement(pw ? 'button' : 'a');
-      if (pw) link.addEventListener('click', () => download(url, ''));
-      else { link.href = url; link.download = ''; }
-      link.textContent = [label, `${fmtDateTime(c.s)} – ${fmtTime(c.e)} (${fmtDuration(c.e - c.s)})`]
-        .filter(Boolean).join(' · ');
-      li.appendChild(link);
-      list.appendChild(li);
-      if (auto && i === 0) download(url, ''); // further parts are explicit links; browsers can block download bursts
-    });
+  /** A range with a single segment: let the camera deliver that one file. */
+  function exportDirect(c, base) {
+    download(exportUrl(c, `${base}_${fmtStamp(c.s)}`), '');
+    return { durationMs: c.e - c.s, parts: 1 };
   }
 
-  /** Load parts one after another and merge them into ONE .mkv in the browser. */
-  async function exportMerged(chosen, base, signal, clipChannel, { auto = true, includeAudio = true, label = '' } = {}) {
+  /** Load parts one after another and merge each parameter block into its own .mkv. */
+  async function exportMerged(chosen, base, signal, clipChannel, { includeAudio = true, label = '' } = {}) {
     const a = chosen[0].s;
     const sources = chosen.map((c, i) => async () => {
-      const res = await fetch(exportUrl(c, `${base}_part${i + 1}`, null), { credentials: 'same-origin', signal });
+      const res = await fetch(exportUrl(c, `${base}_part${i + 1}`), { credentials: 'same-origin', signal });
       const type = res.headers.get('content-type') || '';
       if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
         await res.body?.cancel();
@@ -2902,8 +2929,9 @@
     if (clipChannel) titleParts.push(clipChannel);
     const result = await window.MkvConcat.concat(sources, {
       includeAudio,
-      // A cropped camera export can start at a preceding keyframe, so don't assert its actual DateUTC.
-      startTimeMs: a === chosen[0].r.start ? a : undefined,
+      // A cropped camera export can start at a preceding keyframe, so leave
+      // its DateUTC empty instead of asserting the requested start.
+      startTimes: chosen.map((c) => (c.s === c.r.start ? c.s : null)),
       title: titleParts.join(' – '),
       onProgress: ({ part, parts, bytes }) => {
         $('expInfo').textContent = [label, t('exp.loading', { part, parts, bytes: fmtBytes(bytes) })]
@@ -2911,18 +2939,19 @@
       },
     });
     signal?.throwIfAborted();
-    const url = URL.createObjectURL(result.blob);
-    const name = `${base}_${fmtStamp(a)}.mkv`;
-    if (auto) download(url, name);
-    const li = document.createElement('li');
-    const link = document.createElement('a');
-    link.href = url; link.download = name;
-    link.textContent = [label, `${name} (${fmtBytes(result.blob.size)}, ${fmtDuration(result.durationMs)})`]
-      .filter(Boolean).join(' · ');
-    li.appendChild(link);
-    $('expLinks').appendChild(li);
-    setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
-    $('expInfo').textContent = [label, t('exp.done', { n: chosen.length })].filter(Boolean).join(' · ');
+    const files = result.files || [result];
+    if (!files.length) throw new Error(t('exp.none'));
+    const named = files.map((file, i) => {
+      const start = chosen[file.firstPart]?.s ?? file.startTimeMs ?? a;
+      const name = files.length > 1
+        ? `${base}_p${i + 1}_${fmtStamp(start)}.mkv`
+        : `${base}_${fmtStamp(a)}.mkv`;
+      const url = URL.createObjectURL(file.blob);
+      download(url, name);
+      setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
+      return { ...file, name };
+    });
+    return { ...result, files: named };
   }
 
   function planExport(recs, a, b) {
@@ -2960,10 +2989,6 @@
     const b = Math.min(requestedEnd, nowCamera());
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) { toast(t('exp.invalidRange'), true); return; }
 
-    const usePw = $('expPwEnable').checked;
-    const pw = usePw ? $('expPw').value : null;
-    if (usePw && !pw) { toast(t('exp.needPassword'), true); return; }
-    const mergeRequested = $('expMerge').checked;
     const includeAudio = $('expAudio').checked !== false;
     const manual = state.manualRecording;
     let channels;
@@ -2971,10 +2996,9 @@
       channels = state.channel != null ? [state.channel] : [];
       if (!channels.length) { toast(t('tile.empty'), true); return; }
     } else {
-      channels = timelineChannels().filter((channel) => exportChecked(channel));
+      channels = selectedExportChannels();
       if (!channels.length) { toast(t('exp.noChannels'), true); return; }
     }
-    if (usePw && !includeAudio) { toast(t('exp.audio.zip'), true); return; }
 
     const name = [hostLabel(), ($('expName').value.trim() || 'export').replace(/[^\w.-]+/g, '_')].join('_');
     const request = new AbortController();
@@ -2983,8 +3007,7 @@
     $('btnExport').disabled = $('btnClearSel').disabled = true;
     $('btnCancelExport').classList.remove('hidden');
     $('expInfo').textContent = t('exp.checking');
-    $('expLinks').innerHTML = '';
-    let autoDownload = true;
+    clearExportHint();
     const outcomes = [];
     try {
       for (let i = 0; i < channels.length; i++) {
@@ -3007,39 +3030,35 @@
           const chosen = planExport(data.recs.filter(overlaps), a, b);
           if (!chosen.length) { outcomes.push({ channel, none: true }); continue; }
           if (chosen.some(({ r }) => !r.disk)) throw new Error(t('err.xml'));
-          const merge = mergeRequested && !usePw && chosen.length > 1;
-          const gaps = b - a - chosen.reduce((ms, c) => ms + c.e - c.s, 0);
-          const gapNote = gaps > 0 ? t('exp.gaps', { d: gaps < 1000 ? '< 1 s' : fmtDuration(gaps) }) : '';
           const base = manual ? `${name}_recording`
             : channels.length > 1 ? `${name}_ch${channel}` : name;
           const clipChannel = manual ? t('video.manualSource') : multiChannel() ? channelName(channel) : null;
+          const duration = chosen.reduce((ms, c) => ms + c.e - c.s, 0);
 
-          if (!merge) {
-            await exportSeparate(chosen, base, pw, {
-              auto: autoDownload, includeAudio, signal, clipChannel, label,
-            });
-            autoDownload = false;
-            if (single) {
-              $('expInfo').textContent = [t(chosen.length > 1 ? 'exp.parts' : 'exp.started', { n: chosen.length }), gapNote]
-                .filter(Boolean).join(' ');
-            }
+          // One segment can come straight from the camera. Any range spanning
+          // several recordings is merged; differing video parameters produce
+          // one merged file per format, not one file per clip.
+          let fileCount = 1;
+          if (chosen.length === 1 && includeAudio) {
+            exportDirect(chosen[0], base);
           } else {
             try {
-              await exportMerged(chosen, base, signal, clipChannel, { auto: autoDownload, includeAudio, label });
-              autoDownload = false;
+              const merged = await exportMerged(chosen, base, signal, clipChannel, { includeAudio, label });
+              fileCount = merged.files.length;
             } catch (e) {
-              if (e instanceof window.MkvConcat.MkvConcatIncompatibleError) {
-                await exportSeparate(chosen, base, null, {
-                  auto: autoDownload, includeAudio, signal, clipChannel, label,
-                });
-                autoDownload = false;
-                $('expInfo').textContent = t('exp.incompatible', { n: chosen.length });
-              } else {
-                throw e;
-              }
+              const incompatible = window.MkvConcat?.MkvConcatIncompatibleError;
+              if (incompatible && e instanceof incompatible) throw new Error(t('exp.incompatible'));
+              throw e;
             }
           }
-          outcomes.push({ channel, chosen });
+          if (single) {
+            const summary = fileCount > 1
+              ? t('exp.files', { files: fileCount, d: fmtDuration(duration) })
+              : t('exp.done', { d: fmtDuration(duration) });
+            $('expInfo').textContent = [label, summary].filter(Boolean).join(' · ');
+            if (fileCount > 1) showExportHint();
+          }
+          outcomes.push({ channel, chosen, duration, files: fileCount });
         } catch (e) {
           if (signal.aborted) throw e;
           outcomes.push({ channel, error: e });
@@ -3050,9 +3069,14 @@
       if (channels.length > 1) {
         const failed = outcomes.filter((o) => o.error);
         const done = outcomes.filter((o) => o.chosen);
+        const duration = done.reduce((sum, o) => sum + o.duration, 0);
+        const files = done.reduce((sum, o) => sum + o.files, 0);
         $('expInfo').textContent = failed.length
           ? failed.map((o) => t('exp.channelFailed', { name: channelName(o.channel), msg: o.error.message })).join(' · ')
-          : done.length ? t('exp.channelDone', { n: done.length }) : t('exp.none');
+          : done.length
+            ? t('exp.channelDone', { n: done.length, f: files, d: fmtDuration(duration) })
+            : t('exp.none');
+        if (done.some((o) => o.files > 1)) showExportHint();
       }
     } catch (e) {
       $('expInfo').textContent = signal.aborted ? t('exp.aborted') : t('exp.failed', { msg: e.message });
@@ -3843,6 +3867,9 @@
       const menu = $(tileId(tile, 'tileOptions'));
       if (menu?.open && !menu.contains?.(ev.target)) menu.open = false;
     }
+    // The export options popover behaves the same way.
+    const exportOptions = $('exportOptions');
+    if (exportOptions?.open && !exportOptions.contains?.(ev.target)) exportOptions.open = false;
     if (ev.target.closest?.('.channel-picker')) return;
     state.tiles.forEach((tile) => hideChannelPicker(tile));
     // A press on the empty grid (not on a tile) drops the tile selection.
@@ -4102,7 +4129,6 @@
 
   $('expStart').addEventListener('change', selectionFromInputs);
   $('expEnd').addEventListener('change', selectionFromInputs);
-  $('expPwEnable').addEventListener('change', (ev) => $('expPwRow').classList.toggle('hidden', !ev.target.checked));
   $('btnExport').addEventListener('click', exportButton);
   $('btnCancelExport').addEventListener('click', () => { if (exportAbort) exportAbort.abort(); });
   $('btnClearSel').addEventListener('click', () => setSelectMode(false));

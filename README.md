@@ -12,10 +12,10 @@ Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Ti
   - Klick springt alle Kacheln an diese Zeit (Start am Keyframe davor); Klick auf ein gelbes Ereignis öffnet genau diesen Clip. Ziehen verschiebt, Mausrad und −/+ zoomen, Datumsfeld und die Pfeilknöpfe daneben wechseln den Tag, „Heute“ springt zurück.
   - Läuft der Abspielkopf an den rechten Rand, rückt die Timeline von selbst nach (Zoom bleibt). Liegt er außerhalb des gezeigten Zeitraums (z. B. nach dem Wechsel auf einen anderen Tag), weisen animierte rote Pfeile am linken bzw. rechten Rand die Richtung; ein Klick springt auf den Tag des Abspielkopfs.
 - **Transport**: Pause (live = Timeshift ab dem Pausenzeitpunkt), ein Bild zurück / vor (im Archiv, auch mit ← / →), ±30 s, vorheriger / nächster Clip über alle sichtbaren Kanäle (ist man mehr als 3 s in einem Clip, führt „vorheriger“ zu dessen Anfang). Findet die Timeline im geladenen Zeitfenster keine Aufzeichnung, sind die Wiedergabetasten und der Archiv-Umschalter ausgegraut, und auch die Tastatur (J/K/L, Space) löst dann nichts aus.
-- **Export**: „Export“ legt einen gelben Rahmen ±1 min um den Abspielkopf; Kanten ziehen ändert den Bereich, den Rahmen ziehen verschiebt ihn. Neben den Spuren wählt man die Kanäle, dann **Auswahl exportieren**. Unter „Optionen“: exakte Zeiten, Dateiname, Zusammenfügen, Audio, Passwort. Jede Datei trägt den Hostnamen der Kamera im Namen, z. B. `<host>_<name>_ch<N>_<Zeit>.mkv` (bzw. `.zip`).
-  - Über mehrere Aufzeichnungen (Unterbrechung, Neustart, Ereignisse) lädt der Browser die Teile nacheinander und fügt sie ohne Neukodierung zu einer Matroska-Datei zusammen (`html/mkvconcat.js`): fortlaufende Zeitstempel, Lücken übersprungen, mit Dauer und Index, in VLC & Co. spulbar. Unterscheiden sich die Videoparameter, entstehen Einzeldateien.
-  - Pro Kanal eine Datei (`…_ch<N>_…mkv`); die erste startet sofort, weitere stehen als Links bereit. Fortschritt und Abbrechen in der Auswahlleiste; lange Exporte werden vorher angekündigt.
-  - Optional als passwortgeschütztes ZIP (AES-256), dann als Einzeldateien. Ohne Audio wird die Tonspur im Browser ohne Neukodierung entfernt; bei passwortgeschützten ZIPs geht das nicht.
+- **Export**: „Export“ schaltet den Exportmodus ein, ohne die Timeline zu verschieben. Danach zieht man den Bereich mit der Maus auf; Kanten ziehen ändert ihn, den Rahmen ziehen verschiebt ihn. Die Leiste nennt Anzahl und Gesamtdauer der Aufnahmen. Neben den Spuren wählt man die Kanäle, dann **Auswahl exportieren**. Unter „Optionen“: exakte Zeiten, Dateiname, Audio. Jede Datei trägt den Hostnamen der Kamera im Namen, z. B. `<host>_<name>_ch<N>_<Zeit>.mkv`.
+  - Über mehrere Aufzeichnungen (Unterbrechung, Neustart, Ereignisse) lädt der Browser die Teile nacheinander und fügt sie ohne Neukodierung zu einer Matroska-Datei zusammen (`html/mkvconcat.js`): fortlaufende Zeitstempel, Lücken übersprungen, mit Dauer und Index, in VLC & Co. spulbar. Aufzeichnungen mit unterschiedlichen Videoparametern landen in getrennten Dateien – eine pro Format, nicht eine pro Clip.
+  - Pro Kanal und Videoformat entsteht eine Datei (`…_ch<N>_p<N>_…mkv`); die Downloads starten nacheinander. Fortschritt und Abbrechen in der Auswahlleiste; lange Exporte werden vorher angekündigt. Eine Liste einzelner Clips gibt es nicht, nur Aufnahmeanzahl, Gesamtdauer und Dateien.
+  - Ohne Audio wird die Tonspur im Browser ohne Neukodierung entfernt.
 - **Ton pro Kachel**: mehrere Kacheln gleichzeitig möglich, die Wahl wird pro Kanal gemerkt und ist nach einem Reload ab der ersten Nutzergeste hörbar. Der Knopf erscheint nur, wenn die Kamera Ton meldet (`Properties.Audio.Audio=yes`) oder eine Aufnahme des Kanals eine Tonspur hat, und nicht bei stummen Clips.
 - **PTZ** – der PTZ-Knopf im Reiter einer Kachel erscheint nur, wenn die Kamera PTZ kann (`Properties.PTZ.PTZ=yes`), der Benutzer PTZ-Rechte hat (Gruppe `ptz` oder Admin, `usergroup.cgi`) und der Kanal der Kachel PTZ-Befehle anbietet (`ptz.cgi?info=1`).
   - Er öffnet über dem Reiter Steuerkreuz und Zoom (gedrückt halten), Geschwindigkeit, Home und Presets; was der Kanal nicht kann, ist ausgeblendet.
@@ -72,14 +72,19 @@ Voraussetzung: Docker.
 ./build.sh
 ```
 
-Ergebnis: `build/Micro_VMS_<version>_all.eap` (Punkte der Version als Unterstriche, z. B. `Micro_VMS_0_6_1_all.eap`) – ein Paket für **armv7hf und aarch64** (reine Web-/Shell-App, kein Kompilieren nötig).
+Ergebnis:
+- `build/Micro_VMS_<version>_all.eap` – ein Paket für **armv7hf und aarch64**, AXIS OS 12.11+.
+- `build/Micro_VMS_<version>_armv7hf_os9.eap` und `..._aarch64_os9.eap` – Legacy-Pakete mit ACAP-3-`package.conf` für **AXIS OS 9.70+** (gebaut mit ACAP SDK 3.1, ohne Neukompilieren der Web-/Shell-App). Auf 9.70/9.80 ist ein Kameratest nötig; die Web-App selbst ist identisch.
+- `build/Micro_VMS_<version>_armv7hf_os8exp.eap` und `..._aarch64_os8exp.eap` – experimentelle Pakete für ältere ACAP-2-Firmwaren. Sie werden aus demselben Code gebaut, sind aber nicht getestet; APIs und App-Start können dort eingeschränkt sein.
+
+Alle Pakete tragen **dieselbe App-Version** aus `app/manifest.json`; `os9` und `os8exp` sind nur Ziel-Firmware-Marker, keine zusätzlichen Versionsstellen. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_6_1_all.eap`.
 
 Gemockte Tests ohne npm-Abhängigkeiten: `node --test tests/app.test.cjs` (Node 22).
 
 ## Release
 
-Ein gepushtes Tag `v<version>` baut das Paket in GitHub Actions und legt den
-Release mit angehängtem `.eap` an (`.github/workflows/release.yml`). Der
+Ein gepushtes Tag `v<version>` baut die Pakete in GitHub Actions und legt den
+Release mit allen angehängten `.eap`-Dateien an (`.github/workflows/release.yml`). Der
 Workflow bricht ab, wenn Tag und `version` in `app/manifest.json` nicht
 übereinstimmen:
 
@@ -97,6 +102,16 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 2. App starten → **Open**
    bzw. direkt: `http(s)://<kamera>/local/microvms/index.html`
 
+Welches Paket wofür:
+
+| AXIS OS | Paket |
+| --- | --- |
+| 12.11 und neuer | `Micro_VMS_<version>_all.eap` |
+| 9.70–10.x | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
+| 8.x und älter (experimentell) | `Micro_VMS_<version>_armv7hf_os8exp.eap` bzw. `..._aarch64_os8exp.eap` |
+
+`armv7hf` ist die ältere 32-Bit-Architektur, `aarch64` die 64-Bit-Architektur. `os9`/`os8exp` bezeichnen die Ziel-Firmware, nicht die App-Version. Alle Pakete enthalten dieselbe App-Version. Bei Unsicherheit die Kamera-Datenblätter oder die vorhandene Firmware prüfen. Die 9.x/8.x-Pakete sind noch nicht auf echter Hardware getestet; besonders Export und Diagnose können dort eingeschränkt sein.
+
 Die frühere App-ID `minivms` wird nicht aktualisiert: AXIS OS behandelt `microvms` als neue App. Alte Lesezeichen müssen auf die neue URL zeigen; Browsereinstellungen bleiben beim Wechsel auf derselben Kamera-Origin erhalten.
 
 Für Aufzeichnungen muss eine SD-Karte/NAS eingerichtet und eine Aufzeichnung in AXIS OS konfiguriert sein (Kamera → *Aufzeichnungen* bzw. *System → Speicher*). Die App startet oder beendet keine Daueraufnahme.
@@ -106,9 +121,9 @@ Für Aufzeichnungen muss eine SD-Karte/NAS eingerichtet und eine Aufzeichnung in
 1. Paket installieren, App öffnen und mit eingesetzter SD-Karte die Speicheranzeige prüfen. Falls noch nichts aufzeichnet: eine Daueraufnahme in AXIS OS einrichten. Prüfen, dass die App erst bei laufender Aufnahme „Aufnahme läuft“ meldet. Karte ziehen: Die Einstellungen zeigen „Keine SD-Karte erkannt“ statt Schloss und Füllstandsbalken; Diagnose einschalten und mit einem künstlich langsamen Netz einen Ping über 250 ms prüfen (Warnsymbol am Regler, am Diagnose-Schalter und an der Ping-Anzeige).
 2. Eine bekannte Uhrzeit in der Timeline oder per Datumsfeld öffnen. Direkt danach **Zurück zu Live** wählen. Eine verspätete Suche darf nicht zurück in die Wiedergabe wechseln.
    Falls Treffer keinem Kanal eindeutig zugeordnet werden können, die graue Spur anklicken und die Aufnahme unter dem Videobild auswählen. Der anschließende Clip-Export verwendet in diesem Modus nur diese eine Aufnahme.
-3. **Export** wählen, den gelben Rahmen anpassen, pro Kanal den Export-Haken prüfen und **Auswahl exportieren**. Datei(en), Bildinhalt, Zeitraum und Spulbarkeit kontrollieren. Bei mehreren Kanälen entsteht pro Kanal eine Datei; weitere Downloads über die Links starten. Falls möglich, einen Export über eine Aufnahmelücke testen.
+3. **Export** wählen, den Bereich in der Timeline aufziehen, pro Kanal den Export-Haken prüfen und **Auswahl exportieren**. Datei(en), Bildinhalt, Zeitraum und Spulbarkeit kontrollieren. Bei mehreren Kanälen entsteht pro Kanal eine Datei, bei mehreren Videoformaten je Format eine. Falls möglich, einen Export über eine Aufnahmelücke testen.
 4. Audio: Der Lautsprecher erscheint nur bei Kameras mit Ton. In einer Kachel aktivieren, dann in mehreren Kacheln gleichzeitig. Live und Wiedergabe prüfen; bei einer Aufnahme ohne Tonspur muss das Bild stumm weiterlaufen. Nach einem Reload die gemerkte Tonwahl und die erste Nutzergeste prüfen.
-5. Export mit und ohne Audio testen (gemergt und als Einzeldateien). Ohne Audio muss die resultierende Datei in VLC/ffprobe nur die Videospur enthalten; ein passwortgeschützter ZIP-Export ohne Audio muss mit Hinweis abbrechen.
+5. Export mit und ohne Audio testen. Ein Zeitraum über mehrere Aufzeichnungen muss als eine Datei ankommen, nicht als Liste einzelner Clips. Ohne Audio muss die resultierende Datei in VLC/ffprobe nur die Videospur enthalten.
 6. Wiedergabe pausieren und Schnappschuss speichern; Dateiname und Bildinhalt prüfen. Dasselbe während laufender Wiedergabe.
 7. Mehrfachansicht prüfen: 2er/4er/6er wählen, leere Kacheln und freie Kanalwahl im Kachelmenü testen. Mit Diagnose prüfen, dass die automatische Auflösung der Kachelgröße folgt. Bei einer PTZ-Kamera erscheint der PTZ-Knopf nur auf PTZ-Kanälen; die Steuerung öffnet sich über dem Reiter dieser Kachel. `W` `A` `S` `D` / Pfeile, `Q` / `E`, Mausrad und – falls vorhanden – den Axis-Joystick prüfen; ein aufgezogener Rahmen zoomt auf die Fläche. Danach `Esc` drücken: Die Kachel ist abgewählt, die PTZ-Tasten dürfen die Kamera nicht mehr bewegen; ein Wechsel in das Archiv oder der Fokusverlust beendet laufende Bewegungen.
 8. Diagnose in den Einstellungen: Ping, Bandbreite und Auslastung plausibel; im Hintergrund-Tab darf der Ping pausieren.
@@ -118,8 +133,13 @@ Für Aufzeichnungen muss eine SD-Karte/NAS eingerichtet und eine Aufzeichnung in
 
 ```
 microvms-acap/
-├── Dockerfile               # ACAP Native SDK 12.11 Build-Container
+├── Dockerfile               # ACAP Native SDK 12.11 Build-Container (AXIS OS 12.11+)
+├── Dockerfile.legacy        # ACAP SDK 3.1 für ACAP-3-Legacy-Pakete (AXIS OS 9.x/8.x)
 ├── build.sh
+├── build-legacy.sh
+├── legacy/
+│   ├── Makefile             # No-op, weil die App nicht kompiliert wird
+│   └── package.conf.in      # Vorlage für ACAP-3-package.conf
 └── app/
     ├── manifest.json        # schemaVersion 2.2.0, architecture "all", settingPage index.html
     ├── microvms             # Platzhalter-Prozess (hält die App im Status "Running")

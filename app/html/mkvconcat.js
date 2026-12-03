@@ -9,8 +9,12 @@
  * - Zeitstempel werden fortlaufend umgeschrieben; Lücken zwischen den Teilen
  *   werden entfernt (nahtlose Wiedergabe).
  * - Erzeugt SeekHead, Duration, DateUTC und Cues -> sauber spulbare Datei.
- * - Voraussetzung: alle Teile haben dieselben Spuren/Codec-Parameter.
- *   Andernfalls wird ein MkvConcatIncompatibleError geworfen.
+ * - Teile mit gleichen Video-Parametern (Codec, Auflösung, TimecodeScale)
+ *   werden in je einer Datei zusammengefügt. Unterschiedliche Formate ergeben
+ *   getrennte Dateien; der Rückgabewert enthält pro Format eine Datei.
+ *   Track-Nummern, CodecPrivate-Header und optionale Tonspuren dürfen sich
+ *   unterscheiden; Blöcke werden auf die Spuren des jeweiligen ersten Teils
+ *   umgeschrieben.
  */
 (function (global) {
   'use strict';
@@ -151,12 +155,12 @@
 
   /** Spur-Signatur für den Kompatibilitätsvergleich + Nummern von Video/Audio. */
   function analyzeTracks(buf, includeAudio = true) {
-    const sig = [];
+    const tracks = [];
     let videoTrack = null;
-    const audioTracks = new Set();
+    const audioTracks = [];
     for (const te of children(buf)) {
       if (te.id !== ID.TrackEntry) continue;
-      const t = {};
+      const t = { num: null, type: null, codec: '', priv: '', w: '', h: '', sr: '', ch: '' };
       for (const c of children(buf, te.start, te.end)) {
         if (c.id === ID.TrackNumber) t.num = readUint(buf, c.start, c.end);
         else if (c.id === ID.TrackType) t.type = readUint(buf, c.start, c.end);
@@ -175,11 +179,32 @@
         }
       }
       if (t.type === 1 && videoTrack == null) videoTrack = t.num;
-      if (t.type === 2) audioTracks.add(t.num);
-      if (!includeAudio && t.type === 2) continue;
-      sig.push([t.num, t.type, t.codec, t.priv || '', t.w || '', t.h || '', t.sr || '', t.ch || ''].join('|'));
+      if (t.type === 2) audioTracks.push(t.num);
+      tracks.push(t);
     }
-    return { signature: sig.join(';'), videoTrack, audioTracks };
+    // Track numbers and CodecPrivate headers differ between otherwise equal
+    // Axis exports. Only the actual video parameters decide compatibility.
+    const key = (t) => [t.type, t.codec, t.w, t.h, t.sr, t.ch].join('|');
+    const videoSig = tracks.filter((t) => t.type === 1).map(key).join(';');
+    const signature = tracks.filter((t) => includeAudio || t.type !== 2).map(key).join(';');
+    return { tracks, videoTrack, audioTracks, videoSig, signature };
+  }
+
+  /** Track map: source number -> number in the first part's output Tracks. */
+  function trackMap(part, template, includeAudio) {
+    const map = new Map();
+    if (part.videoTrack != null && template.videoTrack != null) {
+      map.set(part.videoTrack, template.videoTrack);
+    }
+    if (!includeAudio) return map;
+    const outAudio = template.tracks.filter((t) => t.type === 2);
+    const used = new Set();
+    for (const t of part.tracks.filter((t) => t.type === 2)) {
+      const match = outAudio.find((o) => !used.has(o.num)
+        && o.codec === t.codec && o.sr === t.sr && o.ch === t.ch);
+      if (match) { map.set(t.num, match.num); used.add(match.num); }
+    }
+    return map;
   }
 
   /** Tracks-Element ohne Audio-TrackEntries (für Exporte ohne Ton). */
@@ -208,6 +233,50 @@
     if (rel & 0x8000) rel -= 0x10000;
     const flags = buf[s + tl + 2];
     return { track, rel, key: (flags & 0x80) !== 0 };
+  }
+
+  /** EBML-VINT einer Zahl; die kürzeste Länge, die den Wert fasst. */
+  function encodeVint(n) {
+    let len = 1;
+    while (len < 8 && n >= (2 ** (7 * len)) - 1) len++;
+    const out = new Uint8Array(len);
+    let v = n;
+    for (let i = len - 1; i >= 0; i--) { out[i] = v & 0xFF; v = Math.floor(v / 256); }
+    out[0] |= 0x80 >> (len - 1);
+    return out;
+  }
+
+  /** Ersetzt die Track-Nummer am Anfang eines Block-Payloads. */
+  function withTrack(body, s, track) {
+    const oldLen = vintLen(body[s]);
+    const enc = encodeVint(track);
+    if (oldLen === enc.length) {
+      const out = body.slice();
+      out.set(enc, s);
+      return out;
+    }
+    const out = new Uint8Array(body.length - oldLen + enc.length);
+    out.set(body.subarray(0, s), 0);
+    out.set(enc, s);
+    out.set(body.subarray(s + oldLen), s + enc.length);
+    return out;
+  }
+
+  /** BlockGroup-Payload mit umgeschriebenen Track-Nummern in allen Blöcken. */
+  function retrackGroup(body, track) {
+    const parts = [];
+    let last = 0;
+    for (const x of children(body)) {
+      if (x.id !== ID.Block) continue;
+      const info = blockInfo(body, x.start);
+      if (!info || info.track === track) continue;
+      parts.push(body.subarray(last, x.rawStart));
+      parts.push(el(ID.Block, withTrack(body.subarray(x.start, x.end), 0, track)));
+      last = x.rawEnd;
+    }
+    if (!parts.length) return body;
+    parts.push(body.subarray(last));
+    return concatBytes(parts);
   }
 
   // ------------------------------------------------------------ Writer helpers
@@ -259,32 +328,43 @@
    * @param {Array<() => Promise<ReadableStream>>} sources  Liefert je Teil einen Stream.
    * @param {object} [opts]
    * @param {number} [opts.startTimeMs]  Wanduhrzeit des Exportbeginns (für DateUTC)
+   * @param {number[]} [opts.startTimes] Wanduhrzeit je Teil (für DateUTC und Dateinamen)
    * @param {string} [opts.title]
    * @param {(info:{part:number, parts:number, bytes:number}) => void} [opts.onProgress]
-   * @returns {Promise<{blob: Blob, durationMs: number, gaps: number}>}
+   * @returns {Promise<{files: Array<{blob: Blob, durationMs: number, parts: number, startTimeMs: number|null}>}>}
    */
   async function concat(sources, opts = {}) {
     const onProgress = opts.onProgress || (() => {});
     const includeAudio = opts.includeAudio !== false;
-    let tracksBytes = null;
-    let signature = null;
-    let videoTrack = null;
-    let timecodeScale = null;
-
-    const outBlobs = [];      // Cluster-Daten als Blobs
-    let pending = [];         // noch nicht als Blob verpackte Bytes
-    let pendingLen = 0;
-    let clusterBytes = 0;     // Länge aller ausgegebenen Cluster
-    const cues = [];          // {time, pos}
-    let offset = 0;           // Zeit-Offset des aktuellen Teils (TimecodeScale-Einheiten)
+    const startTimes = Array.isArray(opts.startTimes) ? opts.startTimes : null;
     let totalBytes = 0;
+    const groups = [];
+    const byKey = new Map();
+    let current = null;
 
-    const flush = () => {
-      if (pending.length) { outBlobs.push(new Blob(pending)); pending = []; pendingLen = 0; }
+    const flush = (g) => {
+      if (g.pending.length) { g.outBlobs.push(new Blob(g.pending)); g.pending = []; g.pendingLen = 0; }
     };
-    const emit = (bytes) => {
-      pending.push(bytes); pendingLen += bytes.length; clusterBytes += bytes.length;
-      if (pendingLen > 8 * 1024 * 1024) flush();
+    const emit = (g, bytes) => {
+      g.pending.push(bytes); g.pendingLen += bytes.length; g.clusterBytes += bytes.length;
+      if (g.pendingLen > 8 * 1024 * 1024) flush(g);
+    };
+    /** One output file per contiguous block with the same video parameters. */
+    const newGroup = (tracks, buf, partIdx, scale) => {
+      const start = startTimes?.[partIdx];
+      const g = {
+        key: `${tracks.videoSig}@${scale}`,
+        template: tracks,
+        videoTrack: tracks.videoTrack,
+        timecodeScale: scale,
+        tracksBytes: el(ID.Tracks, filterTracks(buf, includeAudio)),
+        outBlobs: [], pending: [], pendingLen: 0, clusterBytes: 0,
+        cues: [], offset: 0, parts: 0,
+        startTimeMs: startTimes ? (Number.isFinite(start) ? start : null) : (opts.startTimeMs ?? null),
+        firstPart: partIdx,
+      };
+      groups.push(g);
+      return g;
     };
 
     for (let partIdx = 0; partIdx < sources.length; partIdx++) {
@@ -298,8 +378,9 @@
       let maxAbs = null;      // größte Blockzeit (absolut, Quelle)
       let lastV = null; let minDelta = Infinity;  // für die Framedauer
       let partTracks = null;
-      let partAudio = new Set();
+      let partTrackMap = null;
       let partHasVideo = false;
+      let partScale = 1000000;
 
       // Top-Level
       while (!(await r.eof())) {
@@ -314,23 +395,21 @@
           if (!c) break;
           if (c.id === ID.Info) {
             const buf = await r.read(c.size);
-            let ts = 1000000;
-            for (const x of children(buf)) if (x.id === ID.TimecodeScale) ts = readUint(buf, x.start, x.end);
-            if (timecodeScale == null) timecodeScale = ts;
-            else if (ts !== timecodeScale) throw new MkvConcatIncompatibleError('Different TimecodeScale');
+            for (const x of children(buf)) if (x.id === ID.TimecodeScale) partScale = readUint(buf, x.start, x.end);
           } else if (c.id === ID.Tracks) {
             const buf = await r.read(c.size);
             const a = analyzeTracks(buf, includeAudio);
             partTracks = a;
-            partAudio = a.audioTracks;
-            if (signature == null) {
-              signature = a.signature; videoTrack = a.videoTrack;
-              tracksBytes = el(ID.Tracks, filterTracks(buf, includeAudio));
-            } else if (a.signature !== signature) {
-              throw new MkvConcatIncompatibleError('Recordings use different track/codec parameters');
+            if (!a.videoSig) throw new Error(`No video data in part ${partIdx + 1}`);
+            const key = `${a.videoSig}@${partScale}`;
+            current = byKey.get(key);
+            if (!current) {
+              current = newGroup(a, buf, partIdx, partScale);
+              byKey.set(key, current);
             }
+            partTrackMap = trackMap(a, current.template, includeAudio);
           } else if (c.id === ID.Cluster) {
-            if (!partTracks) throw new Error('Cluster before Tracks');
+            if (!partTracks || !current) throw new Error('Cluster before Tracks');
             // Cluster-Kinder einlesen
             const end = c.size >= 0 ? r.pos + c.size : Infinity;
             let tc = 0;
@@ -345,16 +424,22 @@
               if (ch.id === ID.Timecode) {
                 const b = await r.read(ch.size); tc = readUint(b, 0, b.length);
               } else if (ch.id === ID.SimpleBlock || ch.id === ID.BlockGroup) {
-                const body = await r.read(ch.size);
+                let body = await r.read(ch.size);
                 let info;
                 if (ch.id === ID.SimpleBlock) info = blockInfo(body, 0);
                 else {
                   for (const x of children(body)) if (x.id === ID.Block) info = blockInfo(body, x.start);
                   if (info) info.key = false;
                 }
-                if (includeAudio || !info || !partAudio.has(info.track)) {
-                  blocks.push({ id: ch.id, body, info });
+                if (info) {
+                  const mapped = partTrackMap.get(info.track);
+                  if (mapped == null) continue;      // audio not in the output, or unknown
+                  if (mapped !== info.track) {
+                    body = ch.id === ID.SimpleBlock ? withTrack(body, 0, mapped) : retrackGroup(body, mapped);
+                    info.track = mapped;
+                  }
                 }
+                blocks.push({ id: ch.id, body, info });
               } else {
                 await r.skip(ch.size);   // Position, PrevSize, Void, CRC ...
               }
@@ -362,7 +447,7 @@
             if (c.size >= 0 && r.pos !== end) throw new Error('Invalid cluster size');
             if (!blocks.length) continue;
             if (partBase == null) partBase = tc;
-            const newTc = tc - partBase + offset;
+            const newTc = tc - partBase + current.offset;
 
             const parts = [uintEl(ID.Timecode, newTc)];
             let cueTime = null;
@@ -371,15 +456,15 @@
               if (!b.info) continue;
               const abs = tc + b.info.rel;
               if (maxAbs == null || abs > maxAbs) maxAbs = abs;
-              if (b.info.track === videoTrack) {
+              if (b.info.track === current.videoTrack) {
                 partHasVideo = true;
                 if (cueTime == null && b.info.key) cueTime = newTc + b.info.rel;
                 if (lastV != null && abs !== lastV) minDelta = Math.min(minDelta, Math.abs(abs - lastV));
                 lastV = abs;
               }
             }
-            if (cueTime != null) cues.push({ time: Math.max(0, cueTime), pos: clusterBytes });
-            emit(el(ID.Cluster, concatBytes(parts)));
+            if (cueTime != null) current.cues.push({ time: Math.max(0, cueTime), pos: current.clusterBytes });
+            emit(current, el(ID.Cluster, concatBytes(parts)));
           } else if (c.size >= 0) {
             await r.skip(c.size);        // SeekHead, Cues, Tags, Chapters, Void ...
           } else {
@@ -392,50 +477,53 @@
       r.reader.releaseLock();
       // nächster Teil schließt nahtlos an: letzte Blockzeit + eine Framedauer
       let frame = minDelta;
-      if (!(frame > 0 && frame < 1000)) frame = Math.round(40 * 1e6 / (timecodeScale || 1e6));
-      offset = maxAbs - partBase + offset + frame;
+      if (!(frame > 0 && frame < 1000)) frame = Math.round(40 * 1e6 / (current.timecodeScale || 1e6));
+      current.offset = maxAbs - partBase + current.offset + frame;
+      current.parts += 1;
     }
 
-    if (!tracksBytes) throw new Error('No video data found in export');
-    flush();
+    const files = groups.map((g) => {
+      flush(g);
+      const durationMs = g.offset * (g.timecodeScale / 1e6);
+      const infoParts = [
+        uintEl(ID.TimecodeScale, g.timecodeScale),
+        floatEl(ID.Duration, g.offset),
+        strEl(ID.MuxingApp, 'MkvConcat'),
+        strEl(ID.WritingApp, 'Micro VMS'),
+      ];
+      if (g.startTimeMs != null) {
+        const ns = (BigInt(Math.round(g.startTimeMs)) - BigInt(Date.UTC(2001, 0, 1))) * 1000000n;
+        infoParts.push(intEl(ID.DateUTC, ns));
+      }
+      if (opts.title) infoParts.push(strEl(ID.Title, opts.title));
+      const info = el(ID.Info, concatBytes(infoParts));
 
-    // --- Kopf + Cues bauen (jetzt sind alle Größen bekannt)
-    const durationMs = offset * (timecodeScale / 1e6);
-    const infoParts = [
-      uintEl(ID.TimecodeScale, timecodeScale),
-      floatEl(ID.Duration, offset),
-      strEl(ID.MuxingApp, 'MkvConcat'),
-      strEl(ID.WritingApp, 'Micro VMS'),
-    ];
-    if (opts.startTimeMs != null) {
-      const ns = (BigInt(Math.round(opts.startTimeMs)) - BigInt(Date.UTC(2001, 0, 1))) * 1000000n;
-      infoParts.push(intEl(ID.DateUTC, ns));
-    }
-    if (opts.title) infoParts.push(strEl(ID.Title, opts.title));
-    const info = el(ID.Info, concatBytes(infoParts));
+      const seekEntry = (id, pos) => el(ID.Seek, concatBytes([el(ID.SeekID, Uint8Array.from(idBytes(id))), uintEl(ID.SeekPosition, pos)]));
+      const buildSeekHead = (infoPos, tracksPos, cuesPos) =>
+        el(ID.SeekHead, concatBytes([seekEntry(ID.Info, infoPos), seekEntry(ID.Tracks, tracksPos), seekEntry(ID.Cues, cuesPos)]));
+      const seekLen = buildSeekHead(0, 0, 0).length;          // feste Länge (8-Byte-Werte)
+      const prefix = seekLen + info.length + g.tracksBytes.length;
+      const seekHead = buildSeekHead(seekLen, seekLen + info.length, prefix + g.clusterBytes);
 
-    const seekEntry = (id, pos) => el(ID.Seek, concatBytes([el(ID.SeekID, Uint8Array.from(idBytes(id))), uintEl(ID.SeekPosition, pos)]));
-    const buildSeekHead = (infoPos, tracksPos, cuesPos) =>
-      el(ID.SeekHead, concatBytes([seekEntry(ID.Info, infoPos), seekEntry(ID.Tracks, tracksPos), seekEntry(ID.Cues, cuesPos)]));
-    const seekLen = buildSeekHead(0, 0, 0).length;          // feste Länge (8-Byte-Werte)
-    const prefix = seekLen + info.length + tracksBytes.length;
-    const seekHead = buildSeekHead(seekLen, seekLen + info.length, prefix + clusterBytes);
+      const cuesEl = el(ID.Cues, concatBytes(g.cues.map((c) => el(ID.CuePoint, concatBytes([
+        uintEl(ID.CueTime, c.time),
+        el(ID.CueTrackPositions, concatBytes([uintEl(ID.CueTrack, g.videoTrack || 1), uintEl(ID.CueClusterPosition, prefix + c.pos)])),
+      ])))));
 
-    const cuesEl = el(ID.Cues, concatBytes(cues.map((c) => el(ID.CuePoint, concatBytes([
-      uintEl(ID.CueTime, c.time),
-      el(ID.CueTrackPositions, concatBytes([uintEl(ID.CueTrack, videoTrack || 1), uintEl(ID.CueClusterPosition, prefix + c.pos)])),
-    ])))));
+      const segmentSize = prefix + g.clusterBytes + cuesEl.length;
+      const ebmlHeader = el(ID.EBML, concatBytes([
+        uintEl(0x4286, 1), uintEl(0x42F7, 1), uintEl(0x42F2, 4), uintEl(0x42F3, 8),
+        strEl(0x4282, 'matroska'), uintEl(0x4287, 4), uintEl(0x4285, 2),
+      ]));
+      const segHeader = concatBytes([Uint8Array.from(idBytes(ID.Segment)), size8(segmentSize)]);
 
-    const segmentSize = prefix + clusterBytes + cuesEl.length;
-    const ebmlHeader = el(ID.EBML, concatBytes([
-      uintEl(0x4286, 1), uintEl(0x42F7, 1), uintEl(0x42F2, 4), uintEl(0x42F3, 8),
-      strEl(0x4282, 'matroska'), uintEl(0x4287, 4), uintEl(0x4285, 2),
-    ]));
-    const segHeader = concatBytes([Uint8Array.from(idBytes(ID.Segment)), size8(segmentSize)]);
+      const blob = new Blob([ebmlHeader, segHeader, seekHead, info, g.tracksBytes, ...g.outBlobs, cuesEl],
+        { type: 'video/x-matroska' });
+      return { blob, durationMs, parts: g.parts, startTimeMs: g.startTimeMs ?? null, firstPart: g.firstPart };
+    });
 
-    const blob = new Blob([ebmlHeader, segHeader, seekHead, info, tracksBytes, ...outBlobs, cuesEl],
-      { type: 'video/x-matroska' });
-    return { blob, durationMs, parts: sources.length };
+    if (!files.length) throw new Error('No video data found in export');
+    return { files };
   }
 
   global.MkvConcat = { concat, MkvConcatIncompatibleError };

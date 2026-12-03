@@ -1,6 +1,6 @@
 # ADR 0008: Audio pro Kachel und Audiofilter im Export
 
-**Status:** Umgesetzt; Kameratest ausstehend
+**Status:** Umgesetzt; Kameratest ausstehend. Die Passwort-/ZIP-Teile sind durch ADR 0018 ersetzt.
 
 ## Kontext
 

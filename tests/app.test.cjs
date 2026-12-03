@@ -42,6 +42,70 @@ function deferred() {
   return { resolve, response };
 }
 
+// --- Minimal Matroska fixtures for the merge tests ---------------------------
+
+function bytesOf(...parts) {
+  const length = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(length);
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+function ebmlId(id) {
+  const out = [];
+  while (id > 0) { out.unshift(id & 0xff); id = Math.floor(id / 256); }
+  return Uint8Array.from(out);
+}
+
+function ebmlSize(n) {
+  let len = 1;
+  while (len < 8 && n >= (2 ** (7 * len)) - 1) len++;
+  const out = new Uint8Array(len);
+  let v = n;
+  for (let i = len - 1; i >= 0; i--) { out[i] = v & 0xff; v = Math.floor(v / 256); }
+  out[0] |= 0x80 >> (len - 1);
+  return out;
+}
+
+function ebml(id, payload) {
+  return bytesOf(ebmlId(id), ebmlSize(payload.length), payload);
+}
+
+function ebmlUint(id, n) {
+  const out = [];
+  while (n > 0 || !out.length) { out.unshift(n & 0xff); n = Math.floor(n / 256); }
+  return ebml(id, Uint8Array.from(out));
+}
+
+function ebmlStr(id, s) {
+  return ebml(id, new TextEncoder().encode(s));
+}
+
+/** One tiny Matroska file with a single video track and one keyframe. */
+function mkvPart({ priv = [1, 2, 3], width = 640, height = 360 } = {}) {
+  const block = bytesOf(ebmlSize(1), Uint8Array.of(0, 0, 0x80, 1, 2, 3));
+  const cluster = ebml(0x1F43B675, bytesOf(ebmlUint(0xE7, 0), ebml(0xA3, block)));
+  const video = ebml(0xE0, bytesOf(ebmlUint(0xB0, width), ebmlUint(0xBA, height)));
+  const track = ebml(0xAE, bytesOf(
+    ebmlUint(0xD7, 1), ebmlUint(0x83, 1), ebmlStr(0x86, 'V_MPEG4/ISO/AVC'),
+    ebml(0x63A2, Uint8Array.from(priv)), video,
+  ));
+  const info = ebml(0x1549A966, ebmlUint(0x2AD7B1, 1000000));
+  const segment = ebml(0x18538067, bytesOf(info, ebml(0x1654AE6B, track), cluster));
+  return bytesOf(ebml(0x1A45DFA3, new Uint8Array(0)), segment);
+}
+
+function loadMkvConcat() {
+  const context = { Blob, ReadableStream, TextDecoder, TextEncoder };
+  vm.runInNewContext(readFileSync(require.resolve('../app/html/mkvconcat.js'), 'utf8'), context);
+  return context.MkvConcat;
+}
+
+const mkvStream = (bytes) => async () => new ReadableStream({
+  start(controller) { controller.enqueue(bytes); controller.close(); },
+});
+
 async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false } = {}) {
   const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [];
   const local = new Map();
@@ -66,6 +130,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
         getAttribute(key) { return this.attributes[key] ?? null; },
         removeAttribute(key) { delete this.attributes[key]; },
         appendChild: (n) => children.push(n), replaceChildren: () => { children.length = 0; },
+        contains(node) { return node === this; },
         getContext: () => canvasContext,
         toDataURL: () => 'data:image/jpeg;base64,mock',
         play: async () => {}, pause() {}, setPointerCapture() {},
@@ -92,6 +157,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   let handler = startRoute ? (url, opts) => startRoute(url, opts) ?? defaults(url) : defaults;
   const context = {
     document: doc, Date, URLSearchParams, AbortController, AbortSignal,
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL() {} },
     MediaSource: mediaSource === undefined ? class {} : mediaSource, ManagedMediaSource: managedMediaSource,
     matchMedia: (q) => ({ matches: phone && q.includes('max-width: 760px'), addEventListener() {} }),
     localStorage: { getItem: (k) => (local.has(k) ? local.get(k) : null), setItem: (k, v) => local.set(k, String(v)) },
@@ -101,6 +167,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
       const url = new URL(href, 'https://camera.invalid');
       requests.push(url);
       const body = await handler(url, opts);
+      if (body?.ok === true) return body;             // a complete mocked response (export stream)
       const json = async () => (typeof body === 'string' ? (body.trim().startsWith('{') ? JSON.parse(body) : {}) : (body ?? {}));
       return body?.ok === false ? body : { ok: true, text: async () => body, json };
     },
@@ -231,6 +298,11 @@ test('export checkboxes beside the lanes choose the channels and start all on', 
   assert.equal(app.element('selectionBar').classList.contains('hidden'), false);
   assert.equal(app.state.exportBoxes.length, 2);
   assert.ok(app.state.exportBoxes.every(({ input }) => input.checked));
+  assert.equal(app.element('btnExport').disabled, true, 'draw a range first');
+
+  app.state.selStart = fixtureTime;
+  app.state.selEnd = fixtureTime + 30000;
+  app.syncSelectionInputs();
   assert.equal(app.element('btnExport').disabled, false);
 
   const [first, second] = app.state.exportBoxes;
@@ -247,7 +319,7 @@ test('export checkboxes beside the lanes choose the channels and start all on', 
   assert.equal(app.state.exportBoxes.length, 0);
 });
 
-test('multi-channel export writes one file per selected channel and keeps links for the rest', async () => {
+test('multi-channel export writes one file per selected channel without a clip list', async () => {
   const app = await browser();
   app.state.device.hostname = 'axis-1.lab';
   app.state.channelCount = 2;
@@ -260,16 +332,17 @@ test('multi-channel export writes one file per selected channel and keeps links 
     recording('two', fixtureTime, fixtureTime + 60000, { source: '2' }),
   ));
   await app.doExport(fixtureTime, fixtureTime + 30000);
-  assert.equal(app.downloads.length, 1);
+  assert.equal(app.downloads.length, 2);
   assert.match(app.downloads[0], /recordingid=one/);
   assert.match(app.downloads[0], /_ch1/);
   // Every export carries the camera host in its file name.
   assert.match(decodeURIComponent(app.downloads[0]), /filename=axis-1\.lab_export_ch1_/);
-  const links = app.element('expLinks').options;
-  assert.equal(links.length, 2);
-  assert.match(links[1].options[0].href, /recordingid=two/);
-  assert.match(links[1].options[0].href, /_ch2/);
+  assert.match(app.downloads[1], /recordingid=two/);
+  assert.match(app.downloads[1], /_ch2/);
+  assert.doesNotMatch(readFileSync(require.resolve('../app/html/index.html'), 'utf8'), /id="expLinks"/);
   assert.match(app.element('expInfo').textContent, /exp\.channelDone/);
+  assert.match(app.element('expInfo').textContent, /"f":2/);
+  assert.equal(app.element('expHint').classList.contains('hidden'), true, 'one file per channel is not a format split');
 });
 
 test('per-tile audio restarts live with AAC and can be muted again', async () => {
@@ -674,25 +747,26 @@ test('an unplayable auto profile falls back to the camera default once', async (
   assert.equal(tile.streamStatus, 'error');
 });
 
-test('export opens a frame of one minute around the playhead that can be resized and moved', async () => {
+test('export mode keeps the timeline and lets you draw a range to resize and move', async () => {
   const app = await browser();
   const T = fixtureTime + 120000;
   app.route(() => recordings(1, recording('clip', fixtureTime, fixtureTime + 600000)));
   await app.playAt(T);
-  app.setView(fixtureTime - 3600000, fixtureTime + 3600000, { fetch: false });
+  app.setView(T - 5 * 60000, T + 5 * 60000, { fetch: false });
+  await app.refreshRecordings();
+  const view = [app.state.viewStart, app.state.viewEnd];
   const button = app.element('btnExport');
   assert.equal(app.element('btnExportLabel').textContent, 'exp.mode');
   button.events.click();
   assert.equal(app.state.selectMode, true);
-  assert.equal(app.state.selStart, T - 60000);
-  assert.equal(app.state.selEnd, T + 60000);
-  // The view zooms in so the frame edges can be grabbed.
-  assert.deepEqual([app.state.viewStart, app.state.viewEnd], [T - 300000, T + 300000]);
+  // Entering the export mode must not jump or zoom the timeline.
+  assert.deepEqual([app.state.viewStart, app.state.viewEnd], view);
+  assert.equal(app.state.selStart, null);
+  assert.equal(app.state.selEnd, null);
   assert.equal(app.element('btnExportLabel').textContent, 'exp.saveSelection');
-  assert.equal(button.disabled, false);
-  // The duration appears once (in the bar), not again in the info line.
-  assert.match(app.element('selRange').textContent, /2 min 00 s/);
-  assert.equal(app.element('expInfo').textContent, '');
+  assert.equal(button.disabled, true, 'draw a range first');
+  assert.equal(app.element('selTime').textContent, 'exp.selectHint');
+  assert.equal(app.element('selStats').textContent, '');
 
   const canvas = app.element('timeline');
   const x = (time) => ((time - app.state.viewStart) / (app.state.viewEnd - app.state.viewStart)) * 800;
@@ -702,6 +776,16 @@ test('export opens a frame of one minute around the playhead that can be resized
     canvas.events.pointermove({ isPrimary: true, button: 0, pointerId: 1, offsetX: to, offsetY: 40 });
     canvas.events.pointerup({ isPrimary: true, button: 0, pointerId: 1, offsetX: to, offsetY: 40 });
   };
+  drag(x(T - 60000), x(T + 60000));               // draw a two-minute range
+  assert.deepEqual([app.state.selStart, app.state.selEnd], [T - 60000, T + 60000]);
+  assert.equal(button.disabled, false);
+  // The bar shows the footage inside the range, not the selected wall time.
+  assert.match(app.element('selStats').textContent, /2 min 00 s/);
+  assert.match(app.element('selStats').textContent, /exp\.footage/);
+  assert.match(app.element('selTime').textContent, /–/);
+  assert.equal(app.element('expInfo').textContent, '');
+  assert.deepEqual([app.state.viewStart, app.state.viewEnd], view);
+
   drag(x(T + 60000), x(T + 60000) + px(30000));  // end edge: +30 s
   assert.equal(app.state.selEnd, T + 90000);
   drag(x(T - 60000), x(T - 60000) - px(10000));  // start edge: -10 s
@@ -718,6 +802,13 @@ test('export opens a frame of one minute around the playhead that can be resized
   button.events.click();
   await ticks();
   assert.match(app.downloads[0], /recordingid=clip/);
+  assert.match(app.element('expInfo').textContent, /exp\.done/);
+
+  // Changing the range drops the previous export summary.
+  app.state.selStart = T - 60000;
+  app.state.selEnd = T + 120000;
+  app.syncSelectionInputs();
+  assert.equal(app.element('expInfo').textContent, '');
 
   app.element('btnClearSel').events.click();
   assert.equal(app.state.selectMode, false);
@@ -1264,13 +1355,107 @@ test('clip planning favors continuous recording, preserves sub-second footage an
   ]));
 });
 
+test('mkvconcat merges equal video parameters and splits when they differ', async () => {
+  const { concat } = loadMkvConcat();
+  const result = await concat([
+    mkvStream(mkvPart({ priv: [1, 2, 3] })),
+    mkvStream(mkvPart({ priv: [9, 8, 7] })),
+  ], { includeAudio: true });
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].parts, 2);
+  assert.ok(result.files[0].blob.size > 0);
+  assert.ok(result.files[0].durationMs > 0);
+
+  const split = await concat([
+    mkvStream(mkvPart()),
+    mkvStream(mkvPart({ width: 320, height: 180 })),
+  ], { startTimes: [1000, 2000] });
+  assert.equal(split.files.length, 2);
+  assert.deepEqual(Array.from(split.files, (f) => f.parts), [1, 1]);
+  assert.deepEqual(Array.from(split.files, (f) => f.startTimeMs), [1000, 2000]);
+  assert.ok(split.files.every((f) => f.blob.size > 0));
+
+  // A -> B -> A is grouped by format: two files, the A parts share one.
+  const alternating = await concat([
+    mkvStream(mkvPart()),
+    mkvStream(mkvPart({ width: 320, height: 180 })),
+    mkvStream(mkvPart()),
+  ]);
+  assert.equal(alternating.files.length, 2);
+  assert.deepEqual(Array.from(alternating.files, (f) => f.parts), [2, 1]);
+  assert.deepEqual(Array.from(alternating.files, (f) => f.firstPart), [0, 1]);
+});
+
 test('an export downloads immediately without a confirmation dialog', async () => {
   const app = await browser();
   app.route(() => recordings(1, recording('clip', fixtureTime + 1000, fixtureTime + 20000)));
   await app.doExport(fixtureTime, fixtureTime + 30000);
   assert.equal(app.messages.length, 0);
   assert.match(app.downloads[0], /recordingid=clip/);
-  assert.match(app.element('expInfo').textContent, /exp\.gaps/);
+  assert.match(app.element('expInfo').textContent, /exp\.done/);
+});
+
+test('an export over several recordings merges every clip into one file', async () => {
+  const app = await browser();
+  const parts = [];
+  app.win.MkvConcat = {
+    MkvConcatIncompatibleError: class extends Error {},
+    concat: async (sources, opts) => {
+      for (const source of sources) parts.push(await source());
+      assert.deepEqual(Array.from(opts.startTimes), [fixtureTime, fixtureTime + 40000]);
+      opts.onProgress?.({ part: sources.length, parts: sources.length, bytes: 16 });
+      return { files: [{ blob: { size: 16 }, durationMs: 30000, parts: sources.length, startTimeMs: fixtureTime }] };
+    },
+  };
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) {
+      return { ok: true, headers: { get: () => 'video/x-matroska' }, body: 'mkv' };
+    }
+    return recordings(2,
+      recording('first', fixtureTime, fixtureTime + 20000),
+      recording('second', fixtureTime + 40000, fixtureTime + 60000));
+  });
+  await app.doExport(fixtureTime, fixtureTime + 60000);
+  assert.equal(parts.length, 2, 'both recordings are fetched');
+  assert.equal(app.downloads.length, 1, 'one merged file, not one per clip');
+  assert.match(app.downloads[0], /^blob:/);
+  assert.ok(app.names[0].endsWith('.mkv'));
+  assert.match(app.element('expInfo').textContent, /exp\.done/);
+  assert.equal(app.element('expHint').classList.contains('hidden'), true);
+});
+
+test('an export with several video formats writes one merged file per format', async () => {
+  const app = await browser();
+  let starts;
+  app.win.MkvConcat = {
+    MkvConcatIncompatibleError: class extends Error {},
+    concat: async (sources, opts) => {
+      starts = opts.startTimes;
+      for (const source of sources) await source();
+      return { files: [
+        { blob: { size: 8 }, durationMs: 20000, parts: 1, startTimeMs: fixtureTime },
+        { blob: { size: 16 }, durationMs: 40000, parts: 2, startTimeMs: fixtureTime + 60000 },
+      ] };
+    },
+  };
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) {
+      return { ok: true, headers: { get: () => 'video/x-matroska' }, body: 'mkv' };
+    }
+    return recordings(3,
+      recording('a', fixtureTime, fixtureTime + 20000),
+      recording('b', fixtureTime + 60000, fixtureTime + 80000),
+      recording('c', fixtureTime + 90000, fixtureTime + 110000));
+  });
+  await app.doExport(fixtureTime, fixtureTime + 120000);
+  assert.deepEqual(Array.from(starts), [fixtureTime, fixtureTime + 60000, fixtureTime + 90000]);
+  assert.equal(app.downloads.length, 2, 'one merged file per parameter block');
+  assert.match(app.names[0], /_p1_/);
+  assert.match(app.names[1], /_p2_/);
+  assert.match(app.element('expInfo').textContent, /exp\.files/);
+  assert.match(app.element('expInfo').textContent, /"files":2/);
+  assert.equal(app.element('expHint').classList.contains('hidden'), false);
+  assert.match(app.element('expHint').textContent, /exp\.multiFormat/);
 });
 
 test('the old quick clip button is gone', async () => {
@@ -1430,17 +1615,21 @@ test('a recording without an audio track is requested without audio', async () =
   assert.ok(app.state.pipeline.parameters.includes('audio=1'));
 });
 
-test('the export frame never reaches into the future', async () => {
+test('a drawn export range never reaches into the future', async () => {
   const app = await browser();
   const now = Date.now();
   app.setView(now - 300000, now + 100000, { fetch: false });
-  app.element('btnExport').events.click();       // live: the frame ends at now
+  app.element('btnExport').events.click();       // live: the view stays as it is
+  assert.deepEqual([app.state.viewStart, app.state.viewEnd], [now - 300000, now + 100000]);
+  const canvas = app.element('timeline');
+  const x = (time) => ((time - app.state.viewStart) / (app.state.viewEnd - app.state.viewStart)) * 800;
+  canvas.events.pointerdown({ isPrimary: true, button: 0, pointerId: 1, offsetX: x(now - 120000), offsetY: 40 });
+  canvas.events.pointermove({ isPrimary: true, button: 0, pointerId: 1, offsetX: 790, offsetY: 40 });
   assert.ok(app.state.selEnd <= Date.now());
   assert.ok(app.state.selEnd - app.state.selStart >= 59000);
-  const canvas = app.element('timeline');
   const endX = ((app.state.selEnd - app.state.viewStart) / (app.state.viewEnd - app.state.viewStart)) * 800;
-  canvas.events.pointerdown({ isPrimary: true, button: 0, pointerId: 1, offsetX: endX, offsetY: 40 });
-  canvas.events.pointermove({ isPrimary: true, button: 0, pointerId: 1, offsetX: 790, offsetY: 40 });
+  canvas.events.pointerdown({ isPrimary: true, button: 0, pointerId: 2, offsetX: endX, offsetY: 40 });
+  canvas.events.pointermove({ isPrimary: true, button: 0, pointerId: 2, offsetX: 790, offsetY: 40 });
   assert.ok(app.state.selEnd <= Date.now());
 });
 
@@ -1489,12 +1678,23 @@ test('one weight: the stylesheet only uses the shared weight token', () => {
   assert.match(css, /--fw:\s*600/);
 });
 
-test('further export parts are offered as visible links in the export bar', async () => {
+test('the export bar summarizes recordings instead of listing single clips', () => {
   const html = readFileSync(require.resolve('../app/html/index.html'), 'utf8');
-  const links = html.match(/<ul id="expLinks"[^>]*>/)[0];
-  assert.doesNotMatch(links, /hidden/);
-  assert.ok(html.indexOf('id="expLinks"') > html.indexOf('id="selectionBar"'));
-  assert.ok(html.indexOf('id="expLinks"') < html.indexOf('id="inspector"'));
+  assert.doesNotMatch(html, /id="expLinks"/);
+  assert.doesNotMatch(html, /id="expMerge"|id="expPwEnable"/);
+  assert.ok(html.indexOf('id="expInfo"') > html.indexOf('id="selectionBar"'));
+  assert.ok(html.indexOf('id="expInfo"') < html.indexOf('id="inspector"'));
+});
+
+test('the export options popover closes on an outside press', async () => {
+  const app = await browser();
+  const options = app.element('exportOptions');
+  options.open = true;
+  app.win.document.events.pointerdown.forEach((fn) => fn({ target: app.element('elsewhere') }));
+  assert.equal(options.open, false);
+  options.open = true;
+  app.win.document.events.pointerdown.forEach((fn) => fn({ target: options }));
+  assert.equal(options.open, true, 'a press inside keeps it open');
 });
 
 test('a click into a gap moves the shared clock to the earliest footage of any tile', async () => {
@@ -1549,11 +1749,34 @@ test('a click into a gap moves the shared clock to the earliest footage of any t
   assert.equal(overview.startWall, T + 125000);
 });
 
+test('the export bar shows the footage inside a range, not the gaps between clips', async () => {
+  const app = await browser();
+  app.route(() => recordings(2,
+    recording('first', fixtureTime, fixtureTime + 60000),
+    recording('second', fixtureTime + 180000, fixtureTime + 240000),
+  ));
+  app.setView(fixtureTime, fixtureTime + 300000, { fetch: false });
+  await app.refreshRecordings();
+  app.element('btnExport').events.click();
+  app.state.selStart = fixtureTime;
+  app.state.selEnd = fixtureTime + 240000;          // 4 min wall time, 2 min footage
+  app.syncSelectionInputs();
+  assert.match(app.element('selStats').textContent, /exp\.footage/);
+  assert.match(app.element('selStats').textContent, /"n":2/);
+  assert.match(app.element('selStats').textContent, /2 min 00 s/);
+});
+
 test('a long export range shows a warning in the export bar', async () => {
   const app = await browser();
   twoChannels(app);
   app.state.tiles[1].channel = 2;
   app.state.tiles[1].visible = true;
+  app.route(() => recordings(2,
+    recording('one', fixtureTime, fixtureTime + 40 * 60000, { source: '1' }),
+    recording('two', fixtureTime, fixtureTime + 40 * 60000, { source: '2' }),
+  ));
+  app.setView(fixtureTime, fixtureTime + 40 * 60000, { fetch: false });
+  await app.refreshRecordings();
   app.state.selStart = fixtureTime;
   app.state.selEnd = fixtureTime + 20 * 60000;    // 20 min x 2 channels: fine
   app.syncSelectionInputs();
@@ -1788,9 +2011,12 @@ test('the clock follows the stream time even if a camera starts at the clip star
   tile.video.currentTime = 30;
   assert.equal(app.state.tiles[0].syncWall, start);
   assert.equal(app.state.rec.id, 'long');
-  // The export frame centers on the playhead time: the true stream time.
+  // Entering the export mode leaves the timeline and the playhead where they are.
+  const view = [app.state.viewStart, app.state.viewEnd];
   app.element('btnExport').events.click();
-  assert.equal(app.state.selStart, start + 30000 - 60000);
+  assert.equal(app.state.selectMode, true);
+  assert.equal(app.state.selStart, null);
+  assert.deepEqual([app.state.viewStart, app.state.viewEnd], view);
 });
 
 test('the Live switch turns on when the last tile to go live is not the active one', async () => {

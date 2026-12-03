@@ -436,7 +436,10 @@
       </div>
       <div id="selectionBar" class="selection-bar hidden">
         <div class="selection-main">
-          <span id="selRange" class="selection-range"></span>
+          <span id="selRange" class="selection-range">
+            <span id="selTime" class="selection-time"></span>
+            <span id="selStats" class="selection-stats"></span>
+          </span>
           <span id="selWarn" class="selection-warning hidden" role="alert"></span>
         </div>
         <div class="selection-actions">
@@ -446,18 +449,15 @@
               <label><span data-i18n="exp.from"></span><input type="datetime-local" id="expStart" step="1"></label>
               <label><span data-i18n="exp.to"></span><input type="datetime-local" id="expEnd" step="1"></label>
               <label><span data-i18n="exp.name"></span><input type="text" id="expName" placeholder="export"></label>
-              <label class="inline"><input type="checkbox" id="expMerge" checked> <span data-i18n="exp.merge"></span></label>
               <label class="inline"><input type="checkbox" id="expAudio" checked> <span data-i18n="exp.audio"></span></label>
               <div id="expAudioHint" class="muted hidden" data-i18n="exp.audio.none"></div>
-              <label class="inline"><input type="checkbox" id="expPwEnable"> <span data-i18n="exp.password"></span></label>
-              <label id="expPwRow" class="hidden"><span data-i18n="exp.password.placeholder"></span><input type="password" id="expPw" autocomplete="new-password"></label>
             </div>
           </details>
           <button id="btnCancelExport" class="pill hidden" type="button" data-i18n="exp.cancel"></button>
           <button id="btnClearSel" class="icon-button" type="button" data-i18n-title="close"><svg class="icon"><use href="#ic-close"/></svg></button>
         </div>
         <div id="expInfo" class="selection-info muted" role="status"></div>
-        <ul id="expLinks" class="links"></ul>
+        <div id="expHint" class="selection-hint muted hidden" role="note"></div>
       </div>
       <div class="tl-body">
         <div id="tlLabels" class="tl-labels"></div>
