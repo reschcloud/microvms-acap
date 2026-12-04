@@ -4,8 +4,8 @@
         "setup": {
             "appName": "microvms",
             "friendlyName": "Micro VMS",
-            "vendor": "Custom",
-            "vendorId": "1234567890",
+            "vendor": "axis@resch.cloud",
+            "vendorId": "1635079b5c",
             "version": "0.10.0",
             "compatibleOsVersions": [
                 {

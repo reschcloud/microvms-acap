@@ -166,7 +166,6 @@ microvms-acap/
 - Zugriff: Die Seite ist für angemeldete Kamera-Benutzer erreichbar; Aufzeichnungen werden in AXIS OS verwaltet.
 - PTZ steuert die Kachel, deren PTZ-Knopf geöffnet wurde. Falls `usergroup.cgi` fehlt, prüft die App die Berechtigung ersatzweise per Positionsabfrage für Kanal 1. Je nach Firmware kann dabei einmal ein Anmeldedialog erscheinen.
 - Mehrkanal: Nummerierte Quellen werden nur zugeordnet, wenn die Antwort Hinweise auf 0- oder 1-basierte Nummerierung liefert. `Quad` und mehrdeutige Quellen werden nicht als Aufnahmen eines nummerierten Kanals ausgegeben.
-- Die `vendorId` im Manifest ist ein Platzhalter.
 
 ## Lizenz
 
