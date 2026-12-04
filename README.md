@@ -2,6 +2,13 @@
 
 Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Timeline, Export und PTZ, ohne eigenen Server und ohne Zusatzsoftware.
 
+![Live-Ansicht im 2er-Raster mit Bedienleiste und Timeline](docs/screenshots/live-2er-raster.png)
+
+<p>
+  <img src="docs/screenshots/archiv-export.png" width="49%" alt="Archiv mit aufgezogenem Exportbereich in der Timeline">
+  <img src="docs/screenshots/diagnose.png" width="49%" alt="Einstellungen mit Diagnose: Kamera-Auslastung, Speicher und Verbindungen">
+</p>
+
 ### Funktionen
 
 - **Live und Archiv** (H.264 über RTSP-over-WebSocket → HTML5-Video/MSE) als 1er-, 2er-, 4er- oder 6er-Raster oder automatisch nach der Zahl der aktiven Kanäle. Alle Kacheln laufen immer im selben Modus und zur selben Zeit; der Schalter **Live | Archiv** rechts in der Bedienleiste wechselt für alle. Eine gemeinsame Uhr steht links in der Bedienleiste; eine Kachel zeigt ihre eigene Zeit nur, wenn sie kurz abweicht. Die Uhr folgt der Kamera-Zeit: Der Browser misst den Versatz zur Kamera und rechnet ihn auf Live-Zeit, Archiv-Einstieg und Zukunftsgrenzen; so passen Bildstempel, Timeline und Sprungziele zusammen. Weicht die Kamera-Uhr stark ab, steht das in den Einstellungen.
