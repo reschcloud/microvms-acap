@@ -250,3 +250,16 @@ kurz beim Springen oder bei einer fest gewählten Aufnahme ohne Kanal). Live neb
 Archiv ist seit 0.5.8 ausgeschlossen: Eine Kachel mit neuem Kanal übernimmt den
 Modus der anderen, die graue Spur nimmt alle Kacheln mit. Am Handy und im Vollbild bleibt die
 Zeit in der Kachel, weil dort keine zentrale Uhr sichtbar ist.
+
+## Ruhigere Anzeige: Bitrate, aktive Kachel, Ansichtsumschalter (Idee, 2026-12-04)
+
+- **Eingehende Bitrate glätten:** Der angezeigte Wert (`totalBitrate()` bzw.
+  `pipelineBitrate()` in `app/html/app.js`, Ausgabe über `formatBitrate`) springt
+  mit jedem Messwert. Idee: gleitender Mittelwert oder exponentielle Glättung,
+  ähnlich wie bei der Strich-Animation im Diagnose-Schema.
+- **Blauer Rahmen und Labels dezenter:** Die aktive Kachel bekommt Rahmen,
+  blaues Label und blaue Werkzeugleiste (`.video-wrap.active` in
+  `app/html/style.css`). Das soll unauffälliger werden. Hängt mit der offenen
+  Frage zusammen, ob die Auswahl einer aktiven Kachel überhaupt nötig ist.
+- **Ansichtsumschalter auf eine Seite:** Die Umschalter für die Ansicht
+  (Kachelanzahl usw.) evtl. gesammelt auf eine Seite der Leiste verschieben.
