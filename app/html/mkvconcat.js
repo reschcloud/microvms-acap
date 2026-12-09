@@ -1,6 +1,7 @@
 /*
  * MkvConcat – fügt mehrere Matroska-Dateien (z. B. Axis-Exporte) im Browser
  * zu EINER Datei zusammen, ohne neu zu kodieren.
+ * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
  * - Liest die Eingaben als Stream (ReadableStream), es muss nie eine ganze Datei

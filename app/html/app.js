@@ -1,5 +1,6 @@
 /*
  * Micro VMS – web UI for Axis cameras (ACAP)
+ * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
  * Live:      RTSP over WebSocket (/rtsp-over-websocket) -> MSE, via media-stream-library

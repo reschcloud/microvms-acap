@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
+# Licensing for files that cannot carry an SPDX header, and for shipped third-party files.
+# Checked by `reuse lint` in CI. Overview for people: THIRD_PARTY_NOTICES.md.
+version = 1
+
+# Own documentation, configuration, data and images without comment syntax.
+[[annotations]]
+path = [
+  "**/*.md",
+  "**/*.md.template",
+  "**/*.json",
+  "**/*.txt",
+  "**/*.png",
+  "**/*.svg",
+  "**/*.webp",
+  ".github/**",
+  ".gitignore",
+  ".editorconfig",
+  # Generated into package.conf by create-package.sh; keep it free of comments.
+  "legacy/package.conf.in",
+]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Michael Resch"
+SPDX-License-Identifier = "EUPL-1.2"
+
+# Vendored Axis media-stream-library (v13.3.3), shipped unchanged in the .eap.
+[[annotations]]
+path = [
+  "app/html/vendor/media-stream-library.min.js",
+  "app/html/vendor/media-stream-library.LICENSE.txt",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2018-2023 Axis Communications AB"
+SPDX-License-Identifier = "MIT"

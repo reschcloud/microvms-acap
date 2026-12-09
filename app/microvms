@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Michael Resch
 # SPDX-License-Identifier: EUPL-1.2
 # Micro VMS – die eigentliche Logik läuft komplett im Browser (html/).
 # Dieser Prozess hält die App im Status "Running", damit die Kamera-Oberfläche
@@ -15,6 +16,7 @@ log INFO "Micro VMS gestartet, UI unter /local/microvms/index.html"
 
 # "test -O" (gehört mir) kennt nicht jede Shell; ohne Unterstützung gilt der Test als bestanden.
 owned() {
+    # shellcheck disable=SC3067  # deliberately non-POSIX; the fallback below accepts the error
     [ -O "$1" ] 2>/dev/null
     rc=$?
     [ "$rc" -le 1 ] || return 0

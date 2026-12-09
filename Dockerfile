@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
 # Keep the base image literal so Dependabot can detect it.
 FROM axisecp/acap-native-sdk:12.11.1-aarch64-ubuntu24.04
 

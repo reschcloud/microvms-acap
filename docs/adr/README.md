@@ -1,0 +1,31 @@
+# Architecture decision records
+
+Decisions behind Micro VMS with their reasons. Format and rules: see
+[template.md](template.md) and AGENTS.md ("Architecture decisions"). Accepted ADRs are not
+rewritten; a changed decision gets a new ADR that supersedes the old one.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](0001-browser-only-acap.md) | Browser-only ACAP, camera as backend | accepted |
+| [0002](0002-wiedergabe-nach-absoluter-zeit.md) | Playback by absolute time | accepted |
+| [0003](0003-export-ohne-transcoding.md) | Export without transcoding, with single-file fallback | accepted, parts superseded by 0018 |
+| [0004](0004-letzte-wiedergabeaktion-gewinnt.md) | The last playback action wins | accepted |
+| [0005](0005-vapix-kanalzuordnung.md) | Handle firmware differences at the VAPIX boundary | accepted |
+| [0006](0006-mehrfachansicht-gemeinsame-zeit.md) | Multi-view with a shared time | accepted |
+| [0007](0007-kanaltimeline-und-export.md) | One timeline track per channel, channel-scoped export | accepted |
+| [0008](0008-audio-und-export.md) | Per-tile audio and audio filtering in export | accepted, parts superseded by 0018 |
+| [0009](0009-shared-timeline-and-export.md) | One synchronized timeline and selection-driven export | accepted |
+| [0010](0010-single-tools-sidebar-and-desktop-keyboard.md) | One tools sidebar, calm tiles, desktop-first keyboard use | accepted, parts superseded by 0013/0016 |
+| [0011](0011-audio-and-recording-ownership.md) | Per-tile audio with mute fallback; recordings owned by AXIS OS | accepted, refined by 0013 |
+| [0012](0012-explicit-no-footage-state.md) | Explicit no-footage state for held tiles | accepted |
+| [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018 |
+| [0014](0014-g711-audio-via-web-audio.md) | G.711 audio through Web Audio | implemented, camera test pending |
+| [0015](0015-pinned-settings-and-stream-threshold.md) | Pinned settings, stream threshold and hatched future | implemented |
+| [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted |
+| [0017](0017-update-hint-without-a-server.md) | Update hint without a server | accepted |
+| [0018](0018-export-immer-zusammengefuegt.md) | Export always joined, selection without a jump | accepted |
+| [0019](0019-legacy-builds.md) | Legacy package builds for older AXIS OS | accepted |
+| [0020](0020-follow-the-reschcloud-standard.md) | Follow the reschcloud project standard 1.0, with deviations | accepted |
+| [0021](0021-license-eupl-1-2.md) | License under EUPL-1.2 | accepted |
+| [0022](0022-install-and-update.md) | Install and update the `.eap` through Axis Apps | accepted |
+| [0023](0023-design-principles.md) | Follow the shared design principles, with deviations | accepted |

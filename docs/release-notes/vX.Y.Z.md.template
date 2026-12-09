@@ -1,0 +1,27 @@
+# Micro VMS X.Y.Z
+
+Ein Satz aus Sicht der Nutzer:innen, was diese Version bringt.
+
+## Neu
+
+- Was Nutzer:innen jetzt tun können.
+
+## Geändert
+
+- Was sich anders verhält.
+
+## Behoben
+
+- Was vorher nicht funktioniert hat.
+
+## Beim Update beachten
+
+Keine.
+
+<!--
+Pflichtabschnitt. "Keine." schreiben oder auflisten, was beim Update zu tun ist, zum
+Beispiel:
+- Neues Paket für AXIS OS ...; das passende `.eap` in Axis Apps hochladen.
+- Die App-Einstellungen bleiben erhalten; Aufzeichnungen liegen weiter in AXIS OS.
+- Ein Rücksprung auf die vorherige Version ist durch Hochladen des alten `.eap` möglich.
+-->

@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
 # Baut die Legacy-Pakete für ACAP 3 / AXIS OS 9.70+ und experimentell für
 # ältere ACAP-2-Firmwaren mit dem ACAP-SDK-3.1-Container. Der Anwendungscode
 # bleibt derselbe; nur Paketierung und Kompatibilitätsmetadaten unterscheiden

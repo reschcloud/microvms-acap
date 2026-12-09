@@ -1,5 +1,6 @@
 /*
  * Micro VMS – Übersetzungen (Deutsch / English)
+ * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
  * Sprache: gespeicherte Auswahl (localStorage) > Browsersprache (de* -> Deutsch, sonst Englisch).

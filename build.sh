@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-FileCopyrightText: 2026 Michael Resch
+# SPDX-License-Identifier: EUPL-1.2
+#
 # Baut das aktuelle .eap-Paket mit dem offiziellen ACAP Native SDK Container
 # und danach die Legacy-Pakete; alles landet in ./build/.
 set -e

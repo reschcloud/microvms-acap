@@ -1,5 +1,6 @@
 /*
  * PTZ control for Micro VMS
+ * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
  * A tile shows its PTZ button (in the tab with snapshot and sound) only if

@@ -1,2 +1,14 @@
 /build/
 /samples/
+
+# Secrets and local configuration – never commit (AGENTS.md, "Conventions").
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Runtime data and backups – may contain personal data.
+data/
+backups/
