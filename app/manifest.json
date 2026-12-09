@@ -6,7 +6,7 @@
             "friendlyName": "Micro VMS",
             "vendor": "axis@resch.cloud",
             "vendorId": "1635079b5c",
-            "version": "0.10.2",
+            "version": "0.10.3",
             "compatibleOsVersions": [
                 {
                     "max": "13"
