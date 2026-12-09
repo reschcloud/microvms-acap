@@ -10,6 +10,11 @@ Mittelwert der letzten 60 s folgt (0 still, bis 1 Mbit/s langsam, 1–20 Mbit/s 
 trägt den gesamten ausgehenden Verkehr der Kamera (`/proc/net/dev`, tx), nicht
 mehr nur den Rest nach Abzug der Browser-Streams.
 
+Stand 2026-12-09: Die beiden Anzeigen (Browser-Bitrate und gesamter ausgehender
+Verkehr der Kamera) sind Mittel der letzten 15 s. Die rechte Animation zeigt wieder
+den Rest nach Abzug der Browser-Streams, damit sie NAS und andere Betrachter abbildet
+und nicht die bereits empfangenen Streams doppelt zählt (ADR 0024).
+
 Stand 2026-12-02 nach Handskizze umgesetzt: Beide Leitungen starten nebeneinander
 unter der Kamera. Die linke läuft zum Browser (dort Bitrate und Ping), die rechte
 zweigt mit einer weichen Kurve nach rechts ab und endet am Netzwerk-Symbol; der

@@ -17,7 +17,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
-    flow, flowStep, flowTarget,
+    flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate,
     compareVersions, renderUpdate, checkForUpdate };
 })();`);
 
@@ -401,6 +401,7 @@ test('network status sums stream bitrates and pings the camera', async () => {
   app.state.tiles[0].pipeline.bitrate = 6_000_000;   // 7.5 Mbit/s now; the mean is 5.75
   app.updateBandwidth();
   assert.equal(app.flow.in.target, 23);
+  assert.match(app.element('netRate').textContent, /5\.8 Mbit\/s/, 'the figure is the 15 s mean');
 
   app.requests.length = 0;
   await app.updatePing();
@@ -2287,7 +2288,7 @@ test('load dots turn orange near a limit and red beyond it', async () => {
   assert.equal(app.element('devTempLed').classList.contains('unknown'), true);
 });
 
-test('the outgoing link shows the camera\'s whole outgoing traffic', async () => {
+test('the outgoing display is a 15 s mean; the animation shows the rest after the browser', async () => {
   const app = await browser();
   let sample = { t: 1000, cpu: 235, cores: 2, load1: 0.42, memTotal: 1000000, memAvailable: 400000, temp: 51500, rx: 0, tx: 1000000 };
   app.route((url) => (url.pathname.endsWith('/stats.json') ? JSON.stringify(sample) : undefined));
@@ -2300,11 +2301,29 @@ test('the outgoing link shows the camera\'s whole outgoing traffic', async () =>
 
   app.state.tiles[0].pipeline.bitrate = 3_000_000;   // the stream to this browser is included
   app.updateBandwidth();
+  assert.equal(app.remainingRate(), 0, 'nothing left beside the browser stream');
   assert.match(app.element('devTx').textContent, /net\.out\.rate.*2\.0 Mbit\/s/);
 
   sample = { ...sample, t: 1600, tx: 4750000 };      // 3 MB in 3 s = 8 Mbit/s in total
   await app.updateDeviceLoad();
-  assert.match(app.element('devTx').textContent, /net\.out\.rate.*8\.0 Mbit\/s/);
+  assert.match(app.element('devTx').textContent, /net\.out\.rate.*5\.0 Mbit\/s/, 'mean of 2 and 8');
+  app.updateBandwidth();
+  assert.equal(app.remainingRate(), 5_000_000, '8 Mbit/s total minus 3 Mbit/s to the browser');
+  assert.equal(app.flow.out.target, app.flowTarget(2_500_000), 'animation mean of 0 and 5 Mbit/s');
+});
+
+test('the 15 s display window forgets old samples and separates incoming from remaining', async () => {
+  const app = await browser();
+  app.sampleRate('in', 10_000_000, 1000);
+  app.sampleRate('in', 20_000_000, 2000);
+  assert.equal(app.averageRate('in'), 15_000_000);
+  app.sampleRate('in', 0, 20000);                    // both earlier samples are older than 15 s
+  assert.equal(app.averageRate('in'), 0);
+
+  assert.equal(app.remainingRate(4_000_000, 6_000_000), 2_000_000);
+  assert.equal(app.remainingRate(6_000_000, 6_000_000), 0);
+  assert.equal(app.remainingRate(8_000_000, 6_000_000), 0, 'never negative');
+  assert.equal(app.remainingRate(4_000_000, null), null, 'no camera sample, no figure');
 });
 
 test('the flow stops when the moving average is zero and follows new traffic', async () => {

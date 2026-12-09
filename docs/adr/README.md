@@ -20,7 +20,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0012](0012-explicit-no-footage-state.md) | Explicit no-footage state for held tiles | accepted |
 | [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018 |
 | [0014](0014-g711-audio-via-web-audio.md) | G.711 audio through Web Audio | implemented, camera test pending |
-| [0015](0015-pinned-settings-and-stream-threshold.md) | Pinned settings, stream threshold and hatched future | implemented |
+| [0015](0015-pinned-settings-and-stream-threshold.md) | Pinned settings, stream threshold and hatched future | implemented; outgoing animation superseded by 0024 |
 | [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted |
 | [0017](0017-update-hint-without-a-server.md) | Update hint without a server | accepted |
 | [0018](0018-export-immer-zusammengefuegt.md) | Export always joined, selection without a jump | accepted |
@@ -29,3 +29,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0021](0021-license-eupl-1-2.md) | License under EUPL-1.2 | accepted |
 | [0022](0022-install-and-update.md) | Install and update the `.eap` through Axis Apps | accepted |
 | [0023](0023-design-principles.md) | Follow the shared design principles, with deviations | accepted |
+| [0024](0024-bandwidth-display-and-remaining-animation.md) | Bandwidth figures as 15 s means, network branch shows the rest | accepted |

@@ -3218,8 +3218,10 @@
     renderDeviceLoad(load, now);
   }
 
-  // The dash speed follows the moving average of the last 60 s: standstill at
-  // zero, slow up to 1 Mbit/s, linear from 1 to 20 Mbit/s, fast above that.
+  // The displayed rates are 15 s means; the dash speed follows the moving
+  // average of the last 60 s: standstill at zero, slow up to 1 Mbit/s, linear
+  // from 1 to 20 Mbit/s, fast above that.
+  const AVG_WINDOW = 15 * 1000;
   const FLOW_WINDOW = 60 * 1000;
   const FLOW_CYCLE = 12;                // px per dash cycle (four on, eight off)
   const FLOW_SLOW = 8;                  // px per second up to 1 Mbit/s
@@ -3227,6 +3229,7 @@
   const FLOW_SLOW_UNTIL = 1e6;
   const FLOW_FAST_FROM = 20e6;
   const FLOW_EASE = 0.45;               // seconds for a new speed to settle
+  const avgHistory = { in: [], out: [] };
   const flowHistory = { in: [], out: [] };
   const flow = { in: { pos: 0, speed: 0, target: 0 }, out: { pos: 0, speed: 0, target: 0 } };
   let flowFrame = 0, flowPrev = 0;
@@ -3324,6 +3327,25 @@
     return loadLatest?.txRate ?? null;
   }
 
+  /** Traffic that is not this browser: the camera's outgoing total minus the streams here. */
+  function remainingRate(incoming = totalBitrate(), outgoing = outgoingRate()) {
+    return outgoing == null ? null : Math.max(0, outgoing - incoming);
+  }
+
+  /** Mean of the finite samples in the 15 s display window; null without data. */
+  function averageRate(kind) {
+    const values = avgHistory[kind].map((sample) => sample.v).filter(Number.isFinite);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  }
+
+  /** Add one sample to the 15 s display window and return its mean. */
+  function sampleRate(kind, rate, now = Date.now()) {
+    const list = avgHistory[kind];
+    list.push({ t: now, v: Number.isFinite(rate) ? rate : null });
+    while (list.length && list[0].t < now - AVG_WINDOW) list.shift();
+    return averageRate(kind);
+  }
+
   /** Mean of the samples in the last 60 s drives the moving dashes. */
   function recordFlow(kind, rate, now = Date.now()) {
     const list = flowHistory[kind];
@@ -3334,8 +3356,7 @@
     startFlow();
   }
 
-  function renderOutgoing() {
-    const rate = outgoingRate();
+  function renderOutgoing(rate = averageRate('out')) {
     const el = $('devTx');
     if (!el) return;
     el.textContent = rate == null ? t('net.out.none') : t('net.out.rate', { rate: formatBitrate(rate) || '0 kbit/s' });
@@ -3365,6 +3386,7 @@
     $('deviceLoadData')?.classList.toggle('hidden', !load);
     recordNet('cpu', load?.cpu ?? null, now);
     recordNet('mem', load?.mem ?? null, now);
+    sampleRate('out', load?.txRate ?? null, now);   // one sample per stats update
     renderOutgoing();
     if (!load) return;
     setLed('devTempLed', load.temp, ...LOAD_LEVELS.temp);
@@ -3383,12 +3405,14 @@
     updateStreamInfo();
     visibleTiles().forEach(rememberFrameRate);
     if (!streamInfoOn) return;
-    const total = totalBitrate();
-    $('netRate').textContent = total > 0
-      ? t('net.rate', { rate: formatBitrate(total) })
+    const incoming = totalBitrate();
+    const outgoing = outgoingRate();
+    const averageIn = sampleRate('in', incoming);
+    $('netRate').textContent = averageIn > 0
+      ? t('net.rate', { rate: formatBitrate(averageIn) })
       : t('net.rate.none');
-    recordFlow('in', total);
-    recordFlow('out', outgoingRate());
+    recordFlow('in', incoming);
+    recordFlow('out', remainingRate(incoming, outgoing));
     renderOutgoing();
   }
 
