@@ -26,6 +26,8 @@
   const $ = (id) => document.getElementById(id);
   const { t } = window.I18N;
   const ui = () => window.MicroVms;
+  // Without a login no credentials: a refused request must not open the login dialog.
+  const credentials = () => ui()?.credentials?.() || 'same-origin';
 
   const ptz = {
     allowed: null,          // Promise<boolean>: device + user rights
@@ -54,7 +56,7 @@
 
   async function ptzRequest(params, camera = ptz.camera) {
     const p = new URLSearchParams(Object.assign({ camera: String(camera || 1) }, params));
-    const res = await fetch(`/axis-cgi/com/ptz.cgi?${p}`, { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch(`/axis-cgi/com/ptz.cgi?${p}`, { credentials: credentials(), cache: 'no-store' });
     const text = res.status === 204 ? '' : await res.text();
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     if (/^\s*Error/i.test(text)) throw new Error(text.trim());
@@ -73,7 +75,7 @@
   async function deviceHasPtz() {
     try {
       const res = await fetch('/axis-cgi/param.cgi?action=list&group=Properties.PTZ.PTZ',
-        { credentials: 'same-origin', cache: 'no-store' });
+        { credentials: credentials(), cache: 'no-store' });
       if (!res.ok) return false;
       return /Properties\.PTZ\.PTZ=yes/i.test(await res.text());
     } catch (e) { return false; }
@@ -82,7 +84,7 @@
   /** Groups of the logged-in user, e.g. "root\nadmin operator viewer ptz". null = unknown. */
   async function userGroups() {
     try {
-      const res = await fetch('/axis-cgi/usergroup.cgi', { credentials: 'same-origin', cache: 'no-store' });
+      const res = await fetch('/axis-cgi/usergroup.cgi', { credentials: credentials(), cache: 'no-store' });
       if (!res.ok) return null;
       const lines = (await res.text()).trim().split(/\r?\n/);
       if (lines.length < 2) return null;
@@ -91,6 +93,8 @@
   }
 
   async function checkAccess() {
+    // Ask only once it is known whether to send the login (ADR 0025).
+    await ui()?.access?.();
     if (!(await deviceHasPtz())) return false;
     const groups = await userGroups();
     if (groups) return groups.has('ptz') || groups.has('admin');

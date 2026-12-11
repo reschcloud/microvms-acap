@@ -30,3 +30,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0022](0022-install-and-update.md) | Install and update the `.eap` through Axis Apps | accepted |
 | [0023](0023-design-principles.md) | Follow the shared design principles, with deviations | accepted |
 | [0024](0024-bandwidth-display-and-remaining-animation.md) | Bandwidth figures as 15 s means, network branch shows the rest | accepted |
+| [0025](0025-anonymous-live-view.md) | Without a login the app shows what the camera allows, without login dialogs | accepted |

@@ -166,6 +166,97 @@
     set(k, v) { try { localStorage.setItem(STORE + k, v); } catch (e) { /* ignore */ } },
   };
 
+  // ---- Access (ADR 0025) ------------------------------------------------------
+  // With anonymous viewing on, the camera serves this page without a login. The app
+  // then shows what the camera allows an anonymous visitor, no more and no less: the
+  // camera decides, the app only follows. An anonymous page sends every request
+  // without credentials, because a 401 on a request with credentials would open the
+  // browser's login dialog.
+
+  const access = { anonymous: false, archive: true };
+  let accessReady = Promise.resolve('user');
+  const credentialsMode = () => (access.anonymous ? 'omit' : 'same-origin');
+  const USERGROUP = '/axis-cgi/usergroup.cgi';
+  const ARCHIVE_PROBE = '/axis-cgi/record/list.cgi?maxnumberofresults=1';
+  // Requests an anonymous visitor is refused, so they bring up the login dialog. They
+  // sit in /axis-cgi/ itself: browsers then send the login on to usergroup.cgi.
+  const LOGIN_REQUESTS = [
+    [USERGROUP],
+    ['/axis-cgi/network_settings.cgi', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiVersion: '1.0', method: 'getNetworkInfo' }) }],
+    ['/axis-cgi/pwdgrp.cgi?action=get'],
+  ];
+
+  async function probe(url, credentials, init = {}) {
+    try {
+      const res = await fetch(url, { ...init, credentials, cache: 'no-store' });
+      return { ok: res.ok, status: res.status, text: res.ok ? String(await res.text()) : '' };
+    } catch (e) { return { ok: false, status: 0, text: '' }; }
+  }
+
+  /** Came from the camera's own web pages, or logged in here before. */
+  function loginHint() {
+    if (store.get('login') === '1') return true;
+    try {
+      const from = new URL(document.referrer);
+      return from.origin === location.origin && !from.pathname.startsWith('/local/microvms/');
+    } catch (e) { return false; }
+  }
+
+  /**
+   * Does the camera see a logged-in user? The user the camera reports with this
+   * browser's login is compared with the one it reports without. `prompt` allows a
+   * request that may bring up the login dialog.
+   */
+  async function loggedIn({ prompt = false } = {}) {
+    const anonymous = await probe(USERGROUP, 'omit');
+    if (!anonymous.ok && !prompt) return false;   // asking with credentials could open a dialog
+    const me = await probe(USERGROUP, 'same-origin');
+    return me.ok && (!anonymous.ok || me.text.trim() !== anonymous.text.trim());
+  }
+
+  /**
+   * 'user' or 'anonymous'. Only a camera that serves this page without a login can
+   * give 'anonymous'; everywhere else the app behaves as before.
+   */
+  async function detectAccess() {
+    if (!(await probe(`ping.txt?t=${Date.now()}`, 'omit')).ok) return 'user';
+    // Anonymous viewing is on. With a hint of a login the check may ask for it again.
+    const hint = loginHint();
+    if (await loggedIn({ prompt: hint })) return 'user';
+    if (hint) store.set('login', '0');
+    return 'anonymous';
+  }
+
+  async function applyAccess(mode) {
+    access.anonymous = mode === 'anonymous';
+    // A logged-in user's rights show in the answers as before; an anonymous visitor
+    // gets the archive only when the camera lists recordings without a login.
+    access.archive = !access.anonymous || (await probe(ARCHIVE_PROBE, 'omit')).ok;
+    document.body?.classList?.toggle('anonymous', access.anonymous);
+    document.body?.classList?.toggle('no-archive', !access.archive);
+    $('btnLogin').classList.toggle('hidden', !access.anonymous);
+    if (!access.archive) state.hasRecordings = false;   // grays playback and the archive
+  }
+
+  /** The login button: a refused request brings up the browser's login dialog. */
+  async function login() {
+    for (const [url, init] of LOGIN_REQUESTS) {
+      const res = await probe(url, 'same-origin', init);
+      // Refused even after the dialog: cancelled, or a wrong login.
+      if (res.status === 401 || res.status === 403) break;
+      // The login is cached now, so asking with it opens no second dialog.
+      if (await loggedIn({ prompt: true })) {
+        store.set('login', '1');
+        saveSessionSnapshot();
+        location.reload();
+        return;
+      }
+      // Answered without a login: this request cannot ask for one, try the next.
+    }
+    toast(t('login.failed'), true);
+  }
+
   function fmtTime(ms, withSeconds = true) {
     const d = new Date(ms);
     return `${pad(d.getHours())}:${pad(d.getMinutes())}${withSeconds ? ':' + pad(d.getSeconds()) : ''}`;
@@ -243,7 +334,7 @@
       const timeout = AbortSignal.timeout(12000);
       signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     }
-    const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store', ...opts, signal });
+    const res = await fetch(url, { credentials: credentialsMode(), cache: 'no-store', ...opts, signal });
     if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText} (${url.split('?')[0]})`), { status: res.status });
     return res.text();
   }
@@ -790,7 +881,7 @@
     try {
       const res = await fetch('/axis-cgi/streamprofile.cgi', {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: credentialsMode(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiVersion: '1.0', method: 'list', params: { streamProfileName: [] } }),
       });
@@ -843,6 +934,7 @@
   }
 
   async function loadRecordingSources() {
+    if (!access.archive) return;
     if (!multiChannel()) return;
     try {
       const doc = await fetchXml('/axis-cgi/record/list.cgi?listentity=source');
@@ -1297,6 +1389,7 @@
   }
 
   async function playAt(time, { clearOldStream = false, reuseManual = false, preferUnassigned = false, tile = activeTile() } = {}) {
+    if (!access.archive) return;
     if (!Number.isFinite(time)) return;
     const manual = reuseManual ? tile.manualRecording : null;
     if (manual && manual.start <= time && time < recStop(manual)) {
@@ -2600,6 +2693,7 @@
   }
 
   async function refreshRecordings(background = false) {
+    if (!access.archive) return;
     clearTimeout(fetchTimer);
     timelineRequest?.abort();
     const request = new AbortController();
@@ -2918,7 +3012,7 @@
   async function exportMerged(chosen, base, signal, clipChannel, { includeAudio = true, label = '' } = {}) {
     const a = chosen[0].s;
     const sources = chosen.map((c, i) => async () => {
-      const res = await fetch(exportUrl(c, `${base}_part${i + 1}`), { credentials: 'same-origin', signal });
+      const res = await fetch(exportUrl(c, `${base}_part${i + 1}`), { credentials: credentialsMode(), signal });
       const type = res.headers.get('content-type') || '';
       if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
         await res.body?.cancel();
@@ -3206,7 +3300,7 @@
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     let sample = null;
     try {
-      const res = await fetch(`stats.json?t=${Date.now()}`, { cache: 'no-store', credentials: 'same-origin' });
+      const res = await fetch(`stats.json?t=${Date.now()}`, { cache: 'no-store', credentials: credentialsMode() });
       if (res.ok) sample = await res.json();
     } catch (e) { /* no data from the camera */ }
     if (sample?.t == null) sample = null;
@@ -3422,7 +3516,7 @@
       : undefined;
     const start = nowMs();
     const res = await fetch(`ping.txt?t=${Date.now()}`, {
-      method, cache: 'no-store', credentials: 'same-origin', signal,
+      method, cache: 'no-store', credentials: credentialsMode(), signal,
     });
     if (!res.ok) throw new Error(`${method} ${res.status}`);
     return Math.max(0, Math.round(nowMs() - start));
@@ -3511,7 +3605,7 @@
     try {
       const res = await fetch('/axis-cgi/basicdeviceinfo.cgi', {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: credentialsMode(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiVersion: '1.0', method: 'getAllUnrestrictedProperties' }),
       });
@@ -3540,7 +3634,7 @@
     try {
       const res = await fetch('/axis-cgi/network_settings.cgi', {
         method: 'POST',
-        credentials: 'same-origin',
+        credentials: credentialsMode(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiVersion: '1.0', method: 'getNetworkInfo' }),
       });
@@ -3581,7 +3675,7 @@
   async function cameraNow() {
     try {
       const res = await fetch('/axis-cgi/time.cgi', {
-        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        method: 'POST', credentials: credentialsMode(), cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiVersion: '1.0', method: 'getDateTimeInfo' }),
       });
@@ -3592,7 +3686,7 @@
       }
     } catch (e) { /* fall back to the Date header */ }
     try {
-      const res = await fetch(`ping.txt?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store', credentials: 'same-origin' });
+      const res = await fetch(`ping.txt?t=${Date.now()}`, { method: 'HEAD', cache: 'no-store', credentials: credentialsMode() });
       const ms = Date.parse(res.headers?.get?.('Date') || '');
       if (Number.isFinite(ms)) return ms;
     } catch (e) { /* no camera time */ }
@@ -3764,6 +3858,7 @@
 
   /** Which visible channels the camera records right now (red dot in the tile tab). */
   async function refreshActiveRecording() {
+    if (!access.archive) return;
     activeRequest?.abort();
     const request = new AbortController();
     activeRequest = request;
@@ -3790,6 +3885,7 @@
     if (sharedTime().live) playAtAll(nowCamera() - MIN);
   });
   $('btnPause').addEventListener('click', togglePauseAll);
+  $('btnLogin').addEventListener('click', login);
   $('btnBack').addEventListener('click', () => skipBackAll(SKIP));
   $('btnFrameBack').addEventListener('click', () => stepFrame(-1));
   $('btnFrameFwd').addEventListener('click', () => stepFrame(1));
@@ -4293,6 +4389,8 @@
     activeVideo: () => (state.active == null ? null : activeTile().video),
     videos: () => state.tiles.map((tile) => tile.video),
     activeTile: () => state.active,
+    access: () => accessReady,     // Promise: 'user' | 'anonymous'
+    credentials: () => credentialsMode(),
     tiles: () => state.tiles.map((tile) => ({ index: tile.id, channel: tile.channel, visible: tile.visible })),
   };
 
@@ -4319,6 +4417,9 @@
   // ------------------------------------------------------------ Start
 
   (async () => {
+    // Before any request that could open a login dialog.
+    accessReady = detectAccess();
+    await applyAccess(await accessReady);
     const now = Date.now();
     const session = readSessionSnapshot();
     loadLayoutPreference();

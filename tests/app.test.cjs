@@ -18,7 +18,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
     flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate,
-    compareVersions, renderUpdate, checkForUpdate };
+    compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn };
 })();`);
 
 function xml(name, attrs = {}, children = []) {
@@ -109,9 +109,9 @@ const mkvStream = (bytes) => async () => new ReadableStream({
   start(controller) { controller.enqueue(bytes); controller.close(); },
 });
 
-async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false } = {}) {
-  const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [];
-  const local = new Map();
+async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false, referrer = '', stored = {} } = {}) {
+  const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [], reloads = [];
+  const local = new Map(Object.entries(stored));
   const rectangles = [];
   const canvasContext = new Proxy({}, { get: (ctx, key) => ctx[key] ?? (() => {}) });
   canvasContext.fillRect = (x, y, w, h) => rectangles.push({ x, y, w, h, color: canvasContext.fillStyle });
@@ -144,23 +144,25 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   // A real addEventListener: optional chaining must not hide undefined handlers.
   const docEvents = {};
   const doc = {
-    documentElement: { dataset: {} },
+    documentElement: { dataset: {} }, referrer,
     getElementById: element, querySelectorAll: () => [], dispatchEvent() {},
     addEventListener(type, fn) { (docEvents[type] ||= []).push(fn); },
     events: docEvents,
     createElement: (tag) => tag === 'a' ? { click() { downloads.push(this.href); if (this.download) names.push(this.download); }, remove() {} } : element(Symbol(tag)),
     body: { appendChild() {} },
   };
-  const defaults = (url) => {
+  const defaults = (url, opts) => {
+    // Without credentials the page itself needs a login: no anonymous viewing.
+    if (url.pathname.endsWith('ping.txt') && opts?.credentials === 'omit') return bad(401);
     if (url.pathname.endsWith('/record/list.cgi')) return recordings(0);
     if (url.pathname.endsWith('/listconfiguration.cgi')) return listConfigs();
     if (url.pathname.endsWith('/disks/list.cgi')) return listDisks();
     return '';
   };
-  let handler = startRoute ? (url, opts) => startRoute(url, opts) ?? defaults(url) : defaults;
+  let handler = startRoute ? (url, opts) => startRoute(url, opts) ?? defaults(url, opts) : defaults;
   const context = {
-    document: doc, Date, URLSearchParams, AbortController, AbortSignal,
-    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL() {} },
+    document: doc, location: { origin: 'https://camera.invalid', reload() { reloads.push(1); } }, Date, URLSearchParams, AbortController, AbortSignal,
+    URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
     MediaSource: mediaSource === undefined ? class {} : mediaSource, ManagedMediaSource: managedMediaSource,
     matchMedia: (q) => ({ matches: phone && q.includes('max-width: 760px'), addEventListener() {} }),
     localStorage: { getItem: (k) => (local.has(k) ? local.get(k) : null), setItem: (k, v) => local.set(k, String(v)) },
@@ -192,8 +194,8 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   vm.runInNewContext(source, context);
   await tick();
   requests.length = 0;
-  return { ...context.testApp, element, requests, messages, downloads, names, rectangles, local, intervals, win: context,
-    route(fn) { handler = (url, opts) => fn(url, opts) ?? defaults(url); },
+  return { ...context.testApp, element, requests, messages, downloads, names, rectangles, local, intervals, reloads, win: context,
+    route(fn) { handler = (url, opts) => fn(url, opts) ?? defaults(url, opts); },
     options(value) { options = value; },
   };
 }
@@ -2650,4 +2652,111 @@ test('previous / next clip jump to clip starts on the shared clock', async () =>
   await app.stepClip(-1);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(tile.rec.id, 'b', 'at the start: the clip before');
+});
+
+// --- Anonymous viewing (ADR 0025) ---------------------------------------------
+
+/**
+ * A camera with anonymous viewing. `anonymousCan` lists what it allows without a login;
+ * `loggedIn` says whether this browser holds a login (sent unless credentials are omitted).
+ */
+function anonymousCamera({ loggedIn = false, anonymousCan = ['usergroup'], seen } = {}) {
+  const kind = (url) => (url.pathname.endsWith('/usergroup.cgi') ? 'usergroup'
+    : url.pathname.endsWith('/record/list.cgi') ? 'archive'
+      : url.pathname.endsWith('/disks/list.cgi') ? 'storage'
+        : url.pathname.endsWith('/network_settings.cgi') || url.pathname.endsWith('/pwdgrp.cgi') ? 'admin' : 'live');
+  return (url, opts) => {
+    seen?.push({ path: url.pathname, credentials: opts?.credentials });
+    if (url.pathname.endsWith('ping.txt')) return 'ok';
+    const user = loggedIn && opts?.credentials !== 'omit';
+    const what = kind(url);
+    if (what === 'usergroup') {
+      if (user) return 'root\nadmin operator viewer ptz';
+      return anonymousCan.includes('usergroup') ? 'anonymous\nviewer' : bad(401);
+    }
+    if (what === 'live' || user || anonymousCan.includes(what)) return null;
+    return bad(401);
+  };
+}
+
+test('a page that needs a login keeps the full app', async () => {
+  const app = await browser();
+  assert.equal(app.access.anonymous, false);
+  assert.equal(app.access.archive, true);
+  assert.equal(app.element('btnLogin').classList.contains('hidden'), true);
+});
+
+test('an anonymous visitor without archive rights gets live only, and no request can open a dialog', async () => {
+  const seen = [];
+  const app = await browser({ route: anonymousCamera({ seen }) });
+  assert.equal(app.access.anonymous, true);
+  assert.equal(app.access.archive, false);
+  assert.equal(app.state.hasRecordings, false);
+  assert.equal(app.element('btnLogin').classList.contains('hidden'), false);
+  assert.equal(app.element('btnArchive').disabled, true);
+  // Only the identity check asks with credentials, and only after the camera
+  // answered the same question without them.
+  const withLogin = seen.filter((r) => r.credentials !== 'omit' && !r.path.endsWith('ping.txt'));
+  assert.deepEqual(withLogin.map((r) => r.path), ['/axis-cgi/usergroup.cgi']);
+
+  app.requests.length = 0;
+  await app.playAt(fixtureTime);
+  await app.refreshRecordings();
+  assert.equal(app.requests.some((u) => u.pathname.endsWith('/record/list.cgi')), false);
+  assert.equal(app.activeTile().mode, 'live');
+});
+
+test('an anonymous visitor sees the archive and storage when the camera allows them', async () => {
+  const seen = [];
+  const app = await browser({ route: anonymousCamera({ anonymousCan: ['usergroup', 'archive', 'storage'], seen }) });
+  assert.equal(app.access.anonymous, true);
+  assert.equal(app.access.archive, true);
+  assert.equal(app.element('btnLogin').classList.contains('hidden'), false);   // a login may still add rights
+  assert.equal(app.state.storageState, 'ready');
+  assert.ok(seen.some((r) => r.path.endsWith('/record/list.cgi') && r.credentials === 'omit'));
+  assert.equal(seen.some((r) => /record|disks|network/.test(r.path) && r.credentials !== 'omit'), false);
+});
+
+test('a logged-in browser on a camera with anonymous viewing keeps the full app', async () => {
+  const app = await browser({ route: anonymousCamera({ loggedIn: true }) });
+  assert.equal(app.access.anonymous, false);
+  assert.equal(app.element('btnLogin').classList.contains('hidden'), true);
+});
+
+test('when usergroup.cgi needs a login, only a hint leads to a request with credentials', async () => {
+  const seen = [];
+  const anonymous = await browser({ route: anonymousCamera({ anonymousCan: [], seen }) });
+  assert.equal(anonymous.access.anonymous, true);
+  assert.equal(seen.some((r) => r.credentials === 'same-origin' && r.path.startsWith('/axis-cgi/')), false);
+
+  // Opened from the camera's own pages: the identity check may use the login.
+  const fromCamera = await browser({ route: anonymousCamera({ anonymousCan: [], loggedIn: true }), referrer: 'https://camera.invalid/camera/index.html' });
+  assert.equal(fromCamera.access.anonymous, false);
+
+  // A remembered login that is gone falls back to anonymous and is forgotten.
+  const expired = await browser({ route: anonymousCamera({ anonymousCan: [] }), stored: { 'minivms.login': '1' } });
+  assert.equal(expired.access.anonymous, true);
+  assert.equal(expired.local.get('minivms.login'), '0');
+});
+
+test('the login button needs a real login, not an archive that answers anyway', async () => {
+  const open = ['usergroup', 'archive'];
+  const app = await browser({ route: anonymousCamera({ anonymousCan: open }) });
+  app.requests.length = 0;
+  await app.login();                                   // dialog cancelled: still anonymous
+  assert.equal(app.reloads.length, 0);
+  assert.notEqual(app.local.get('minivms.login'), '1');
+  assert.ok(app.requests.some((u) => u.pathname.endsWith('/network_settings.cgi')));
+
+  app.route(anonymousCamera({ anonymousCan: open, loggedIn: true }));
+  await app.login();
+  assert.equal(app.local.get('minivms.login'), '1');
+  assert.equal(app.reloads.length, 1);
+});
+
+test('a login through a protected usergroup.cgi counts', async () => {
+  const app = await browser({ route: anonymousCamera({ anonymousCan: [] }) });
+  app.route(anonymousCamera({ anonymousCan: [], loggedIn: true }));
+  await app.login();
+  assert.equal(app.reloads.length, 1);
 });

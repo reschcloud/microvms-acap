@@ -115,8 +115,13 @@ die Einstellungen der Kamera.
 - **Aufzeichnungen:** SD-Karte/NAS in AXIS OS einrichten und eine Aufzeichnung
   konfigurieren (Kamera → *Aufzeichnungen* bzw. *System → Speicher*). Die App startet oder
   beendet keine Daueraufnahme.
-- **Zugriff:** Die Seite ist für angemeldete Kamera-Benutzer erreichbar; Aufzeichnungen
-  werden in AXIS OS verwaltet.
+- **Zugriff:** Die Seite ist für alle angemeldeten Kamera-Benutzer erreichbar (ab der Rolle
+  Betrachter, Paket `_all`); Aufzeichnungen werden in AXIS OS verwaltet. Ist in AXIS OS anonymes Betrachten erlaubt, öffnet sich die
+  App auch ohne Anmeldung und zeigt, was die Kamera anonym erlaubt: immer das Livebild,
+  Archiv und Export nur, wenn die Kamera Aufzeichnungen anonym herausgibt. Die App schützt
+  dabei nichts selbst; wer Aufzeichnungen nicht öffentlich will, muss das an der Kamera
+  einschränken. **Anmelden** öffnet den Login-Dialog des Browsers und lädt die App danach
+  mit den Rechten des Benutzers neu.
 - **PTZ:** Der PTZ-Knopf erscheint nur mit PTZ-Rechten (Gruppe `ptz` oder Admin) und auf
   Kanälen, die PTZ anbieten.
 - **Darstellung und Sprache:** automatisch/hell/dunkel und Deutsch/English in den
@@ -194,6 +199,7 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 7. Mehrfachansicht prüfen: 2er/4er/6er wählen, leere Kacheln und freie Kanalwahl im Kachelmenü testen. Mit Diagnose prüfen, dass die automatische Auflösung der Kachelgröße folgt. Bei einer PTZ-Kamera erscheint der PTZ-Knopf nur auf PTZ-Kanälen; die Steuerung öffnet sich über dem Reiter dieser Kachel. `W` `A` `S` `D` / Pfeile, `Q` / `E`, Mausrad und – falls vorhanden – den Axis-Joystick prüfen; ein aufgezogener Rahmen zoomt auf die Fläche. Danach `Esc` drücken: Die Kachel ist abgewählt, die PTZ-Tasten dürfen die Kamera nicht mehr bewegen; ein Wechsel in das Archiv oder der Fokusverlust beendet laufende Bewegungen.
 8. Diagnose in den Einstellungen: Ping, Bandbreite und Auslastung plausibel; im Hintergrund-Tab darf der Ping pausieren.
 9. Als Betrachter prüfen, dass Livebild und Timeline weiterhin nutzbar sind, auch wenn der Speicherstatus nicht gelesen werden darf. Nach einem Kameraneustart Livebild, laufende Aufnahme und alte Aufnahmen erneut prüfen.
+10. Anonymes Betrachten in AXIS OS erlauben und die App in einem privaten Fenster ohne Anmeldung öffnen: Es darf kein Login-Dialog erscheinen. Livebild, Mehrfachansicht und Schnappschuss funktionieren; Archiv und Export erscheinen genau dann, wenn die Kamera-Oberfläche die Aufzeichnungen ebenfalls ohne Login zeigt. **Anmelden** wählen und abbrechen: Die App bleibt anonym. Erneut wählen und anmelden: Die App lädt neu, der Knopf ist weg. Im angemeldeten Fenster über *Apps → Öffnen* muss die App sofort vollständig erscheinen.
 
 ### Projektstruktur
 

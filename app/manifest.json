@@ -16,7 +16,13 @@
             "architecture": "all"
         },
         "configuration": {
-            "settingPage": "index.html"
+            "settingPage": "index.html",
+            "httpConfig": [
+                {
+                    "type": "directory",
+                    "access": "viewer"
+                }
+            ]
         }
     }
 }

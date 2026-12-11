@@ -496,6 +496,11 @@ button.tile-icon.audio-on,
 }
 .controls-side { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .controls-side.end { justify-content: flex-end; }
+/* No archive for this visitor (ADR 0025): live pictures only. The transport keeps
+   its place, so the clock and the login button stay where they are. */
+body.no-archive .transport { visibility: hidden; }
+body.no-archive .mode-seg,
+body.no-archive .timeline-panel { display: none !important; }
 /* One clock for all tiles; a tile shows its own time only when it differs. */
 .shared-clock { font-weight: var(--fw); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-label .clock.in-sync { display: none; }
