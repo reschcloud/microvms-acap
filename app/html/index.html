@@ -370,6 +370,9 @@
           <button id="ptzReloadPresets" data-i18n-title="ptz.reload">↻</button>
         </div>
         <label id="ptzCenterRow" class="inline"><input type="checkbox" id="ptzClickCenter" checked> <span data-i18n="ptz.clickCenter"></span></label>
+        <div class="row">
+          <button id="ptzStop" class="grow" data-i18n="ptz.stop">PTZ beenden</button>
+        </div>
       </div>
 
       <div id="tilePager" class="tile-pager hidden">
@@ -641,12 +644,13 @@
         <div class="setting-title" data-i18n="help.view">Ansicht</div>
         <p><kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd> <kbd>6</kbd> <span data-i18n="help.layout">Raster</span></p>
         <p><kbd>+</kbd> <kbd>−</kbd> <span data-i18n="help.zoom">Timeline zoomen</span></p>
-        <p><kbd>Esc</kbd> <span data-i18n="help.deselect">Schließen, sonst Kachel abwählen</span></p>
+        <p><kbd>Esc</kbd> <span data-i18n="help.deselect">PTZ einklappen, sonst schließen oder Kachel abwählen</span></p>
         <p><kbd>?</kbd> <span data-i18n="help.openHelp">Diese Hilfe</span></p>
       </section>
       <section>
         <div class="setting-title" data-i18n="help.ptz">PTZ</div>
-        <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <span data-i18n="help.ptzPan">Schwenken auf der gewählten Kachel</span></p>
+        <p data-i18n="help.ptzToggle">PTZ über die Schaltfläche in der Kachel ein- und ausschalten (gelb = aktiv)</p>
+        <p><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>←</kbd> <kbd>↑</kbd> <kbd>↓</kbd> <kbd>→</kbd> <span data-i18n="help.ptzPan">Schwenken auf der PTZ-Kachel (live)</span></p>
         <p><kbd>Q</kbd> <kbd>E</kbd> <span data-i18n="help.ptzZoom">Zoom aus / ein</span></p>
         <p data-i18n="help.ptzWheel">Mausrad im Bild: auf die Stelle zoomen</p>
         <p data-i18n="help.ptzJoystick">USB-Joystick oder Gamepad: Stock schwenkt, Drehgriff zoomt</p>

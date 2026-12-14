@@ -2138,7 +2138,7 @@
 
   /**
    * The only camera in view (respecting a zoomed tile). With just one there is
-   * nothing to park: it stays selected, so PTZ keys always have a target.
+   * nothing to park: it stays selected.
    */
   function soleCameraTile() {
     const shown = state.tiles.filter((tile) => tile.visible && tile.channel != null
@@ -2153,8 +2153,8 @@
   }
 
   /**
-   * No tile selected: no highlight, no channel, and the PTZ keys / joystick
-   * stay silent until a tile is picked again. Phones always keep one tile.
+   * No tile selected: no highlight and no channel until a tile is picked again.
+   * Phones always keep one tile.
    */
   function clearTileSelection() {
     // Phones show one tile at a time; there is always a selected tile to page to.
@@ -4174,8 +4174,8 @@
 
   /**
    * Global shortcuts only. In live view the PTZ keys (W A S D, arrows, Q / E)
-   * belong to the selected PTZ tile and are consumed in ptz.js before this;
-   * in the archive the arrows and J / L step single frames.
+   * belong to the tile with an armed PTZ session and are consumed in ptz.js
+   * before this; in the archive the arrows and J / L step single frames.
    */
   function resolveShortcut(ev, context = {}) {
     const key = ev.key;
@@ -4203,7 +4203,7 @@
     if ($('inspector').classList.contains('open')) { setInspector(false); return; }
     if (state.selectMode) { setSelectMode(false); return; }
     if (state.theater) { setTheater(false); return; }
-    // Nothing left to close: drop the tile selection, so the PTZ keys go quiet.
+    // Nothing left to close: drop the tile selection.
     clearTileSelection();
   }
 

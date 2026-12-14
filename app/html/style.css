@@ -818,9 +818,23 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
 .ptz-pad button, .ptz-zoom button { padding: 0; touch-action: none; }
 .ptz-zoom { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .ptz-zoom button { width: var(--control); }
-/* PTZ indicators: only a ring and glow, the button itself stays unchanged.
-   ptz.js keeps the class on while inputs arrive and drops it 500 ms after the last one. */
+/* PTZ live input: a ring and glow around the button and the matching control.
+   ptz.js keeps the class on while inputs arrive and drops it 500 ms after the last. */
 .ptz-lit { --ptz-ring: var(--accent); box-shadow: 0 0 0 2px var(--ptz-ring), 0 0 12px 2px var(--ptz-ring); }
+/* An armed session keeps its tile's PTZ button yellow until PTZ is ended. The
+   icon ink switches to the dark export ink, so yellow reads in both themes. */
+.tile-icon.ptz-on,
+.tile-icon.ptz-on:hover,
+.tile-icon.ptz-on[aria-expanded="true"],
+.video-wrap.active .tile-icon.ptz-on,
+.video-wrap.active .tile-icon.ptz-on:hover,
+.video-wrap.active .tile-icon.ptz-on[aria-expanded="true"] {
+  background: var(--export);
+  color: var(--on-export);
+}
+/* The input ring sits on the yellow fill: the dark export ink stays visible. */
+.tile-icon.ptz-on.ptz-lit,
+.video-wrap.active .tile-icon.ptz-on.ptz-lit { --ptz-ring: var(--on-export); }
 /* On a selected tile (and on the open PTZ button) the tab is blue: use the tab's
    text colour for the ring, so the indicator stays visible on blue. */
 .video-wrap.active .tile-icon.ptz-lit,

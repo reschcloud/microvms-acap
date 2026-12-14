@@ -21,7 +21,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018/0026 |
 | [0014](0014-g711-audio-via-web-audio.md) | G.711 audio through Web Audio | implemented, camera test pending |
 | [0015](0015-pinned-settings-and-stream-threshold.md) | Pinned settings, stream threshold and hatched future | implemented; outgoing animation superseded by 0024 |
-| [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted |
+| [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted, PTZ keys superseded by 0029 |
 | [0017](0017-update-hint-without-a-server.md) | Update hint without a server | accepted |
 | [0018](0018-export-immer-zusammengefuegt.md) | Export always joined, selection without a jump | accepted |
 | [0019](0019-legacy-builds.md) | Legacy package builds for older AXIS OS | accepted |
@@ -34,3 +34,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0026](0026-single-centered-tile-bar.md) | One centered tab under each tile | accepted |
 | [0027](0027-traffic-figure-counts-streams.md) | The traffic figure counts tile streams, not downloads | superseded by 0028 |
 | [0028](0028-count-camera-downloads.md) | Count camera downloads in the traffic figure | accepted |
+| [0029](0029-explicit-ptz-session.md) | An explicit PTZ session per tile | accepted |

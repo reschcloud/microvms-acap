@@ -7,18 +7,24 @@
  *   1. the device supports PTZ (Properties.PTZ.PTZ=yes),
  *   2. the logged-in user may control PTZ (group "ptz" or admin), and
  *   3. the tile's channel offers PTZ commands (ptz.cgi?info=1&camera=N).
- * The button opens the PTZ card above that tab. Keys, the wheel and a USB
- * joystick steer the selected tile even without the card; a click into the
- * picture and the frame drag additionally need the open card.
+ * Clicking the button arms PTZ on that tile (the button stays yellow) and opens
+ * the card above its tab. Keys, the wheel and a USB joystick steer the armed
+ * tile even without the card; a click into the picture and the frame drag
+ * additionally need the open card. The card folds away as soon as a click lands
+ * outside it or a key, the wheel or the joystick steer, so it never covers the
+ * picture for long; the yellow button brings it back. The session ends only
+ * through the card's "End PTZ" button, by arming PTZ on another tile, or when
+ * the tile loses PTZ (hidden tile, other channel, no rights). The archive keeps
+ * the session but cannot steer it.
  *
- * Control: /axis-cgi/com/ptz.cgi (VAPIX PTZ API) on the selected channel
+ * Control: /axis-cgi/com/ptz.cgi (VAPIX PTZ API) on the armed channel
  *   - pad / W A S D / arrow keys / joystick -> continuouspantiltmove (hold)
  *   - zoom buttons / Q E / joystick twist  -> continuouszoommove (hold)
  *   - click in live image   -> center=x,y (with imagewidth/imageheight)
  *   - wheel in live image   -> areazoom=x,y,z
  *   - frame dragged in the picture -> areazoom onto that area
  *   - home, presets         -> move=home, gotoserverpresetname
- * Without a selected tile nothing steers. Disabled during playback.
+ * Without an armed tile nothing steers. Disabled during playback.
  */
 (() => {
   'use strict';
@@ -31,11 +37,12 @@
 
   const ptz = {
     allowed: null,          // Promise<boolean>: device + user rights
-    enabled: false,         // PTZ usable on the current channel
+    enabled: false,         // the armed channel accepts PTZ
     live: true,
-    camera: null,           // VAPIX camera number currently controlled
+    camera: null,           // VAPIX camera number of the armed tile
     commands: new Set(),
     applySeq: 0,
+    session: null,          // tile index whose camera the controls steer
     openTile: null,         // tile index whose tab holds the open card
     cache: new Map(),       // camera -> Promise<Set> of its PTZ commands
     tilesSeq: 0,
@@ -236,34 +243,47 @@
 
   // ------------------------------------------------------------ UI
 
-  const active = () => ptz.enabled && ptz.live;
-  /** The selected tile is the PTZ target; with no selection the keys stay quiet. */
-  const selected = () => Boolean(ui() && ui().selected && ui().selected());
-  /** Keys, wheel and joystick steer the selected tile; the card is not needed. */
-  const keyControl = () => active() && selected();
-  /** Picture clicks and the frame drag need the open card (a click also selects). */
-  const steering = () => keyControl() && ptz.openTile != null;
-  const activeIndex = () => (ui() && ui().activeTile ? ui().activeTile() : 0);
+  const active = () => ptz.enabled && ptz.live && ptz.session != null;
+  /** Picture clicks and the frame drag need the card of the armed tile. */
+  const steering = () => active() && ptz.openTile === ptz.session;
+  const sessionVideo = () => (ptz.session == null ? null : tileEl(ptz.session, 'video'));
+  const tileOf = (index) => (ui() && ui().tiles ? ui().tiles() : []).find((tile) => tile.index === index) || null;
+  /** The phone pager and the layout hide tiles with CSS; a hidden tile cannot hold PTZ. */
+  const tileShown = (index) => {
+    const el = $('tile' + index);
+    return !el || !el.getClientRects || el.getClientRects().length > 0;
+  };
+
+  /** Cursor of the armed tile while its card is open. */
+  function paintCursor() {
+    const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
+    for (const video of videos) video.classList.remove('ptz-active');
+    const video = sessionVideo();
+    if (video && steering() && $('ptzClickCenter').checked) video.classList.add('ptz-active');
+  }
 
   function setLive(live) {
     ptz.live = live;
     if (!live) stopAll();
     $('ptzCard').classList.toggle('disabled', !live);
     $('ptzHint').textContent = live ? '' : t('ptz.onlyLive');
-    const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
-    for (const video of videos) video.classList.remove('ptz-active');
-    const current = (ui() && ui().activeVideo && ui().activeVideo()) || $('video');
-    if (current) current.classList.toggle('ptz-active', steering() && $('ptzClickCenter').checked);
+    paintCursor();
     startPad();
   }
 
-  function setButton(index, open) {
-    const btn = tileEl(index, 'tilePtz');
-    if (!btn) return;
-    btn.setAttribute('aria-expanded', String(open));
-    const text = t(open ? 'ptz.hide' : 'ptz.show');
-    btn.dataset.tip = text;
-    btn.setAttribute('aria-label', text);
+  /** The armed tile keeps a yellow button; an open card turns it into "close". */
+  function paintButtons() {
+    for (let index = 0; index < 6; index++) {
+      const btn = tileEl(index, 'tilePtz');
+      if (!btn) continue;
+      const on = ptz.session === index;
+      const open = ptz.openTile === index;
+      btn.classList.toggle('ptz-on', on);
+      btn.setAttribute('aria-expanded', String(open));
+      const text = t(open ? 'ptz.hide' : on ? 'ptz.showActive' : 'ptz.show');
+      btn.dataset.tip = text;
+      btn.setAttribute('aria-label', text);
+    }
   }
 
   // ------------------------------------------------------------ Indicators
@@ -295,9 +315,10 @@
   }
 
   function paintIndicators() {
-    const index = ptz.openTile != null ? ptz.openTile : activeIndex();
-    const icon = index == null ? null : tileEl(index, 'tilePtz');
-    icon?.classList.toggle('ptz-lit', lit.any);
+    for (let index = 0; index < 6; index++) {
+      const btn = tileEl(index, 'tilePtz');
+      if (btn) btn.classList.toggle('ptz-lit', index === ptz.session && lit.any);
+    }
     const pad = nearestPad(lit.x, lit.y);
     document.querySelectorAll('#ptzPad [data-dir]').forEach((btn) => {
       btn.classList.toggle('ptz-lit', btn === pad);
@@ -341,40 +362,85 @@
     touchTile();
   }
 
-  function closeCard() {
-    if (ptz.openTile != null) setButton(ptz.openTile, false);
-    ptz.openTile = null;
+  /** Drops held keys, pad holds and the frame without ending the session. */
+  function releaseInput() {
     stopKeyRepeat();
     panKeys.clear();
     zoomKeys.clear();
     lastPan = '';
     lastZoom = 0;
+    litHolds = 0;
+    pad.x = pad.y = pad.z = 0;
+    if (cancelDrag) cancelDrag();
+    stopAll();
+  }
+
+  function clearIndicators() {
     clearTimeout(litTimer);
     litTimer = null;
     lit.x = 0; lit.y = 0; lit.zoom = 0; lit.any = false; lit.home = false;
-    litHolds = 0;
     paintIndicators();
-    if (cancelDrag) cancelDrag();
-    stopAll();
+  }
+
+  /** Hides the card but keeps steering: the armed tile keeps its yellow button. */
+  function collapseCard() {
+    if (ptz.openTile == null) return;
+    ptz.openTile = null;
+    releaseInput();
+    clearIndicators();
     $('ptzCard').classList.add('hidden');
+    paintButtons();
     setLive(ptz.live);
   }
 
-  /** The card moves into the tab of the tile it controls. */
+  /** Ends the session: stops the camera and drops the yellow button. */
+  function endSession() {
+    if (ptz.session == null) return;
+    ++ptz.applySeq;                 // a pending apply must not arm the old target
+    releaseInput();
+    ptz.session = null;
+    ptz.camera = null;
+    ptz.enabled = false;
+    ptz.commands = new Set();
+    ptz.openTile = null;
+    clearIndicators();
+    $('ptzCard').classList.add('hidden');
+    paintButtons();
+    paintCursor();
+  }
+
+  /** The card moves into the tab of the armed tile and opens above it. */
   function openCard(index) {
     const host = tileEl(index, 'tileAudio')?.parentElement;
-    if (!host) return;              // applyChannel closes it again if the channel cannot steer
-    if (ptz.openTile != null && ptz.openTile !== index) setButton(ptz.openTile, false);
+    if (!host || ptz.session !== index) return;   // applyTarget ends an unusable session
     host.appendChild($('ptzCard'));
     ptz.openTile = index;
-    setButton(index, true);
     $('ptzCard').classList.remove('hidden');
+    paintButtons();
     setLive(ptz.live);
   }
 
+  /** The button arms PTZ on its tile; a second click folds the card away. */
   function toggleCard(index) {
-    if (ptz.openTile === index) closeCard();
+    if (ptz.session !== index) beginSession(index);
+    else if (ptz.openTile === index) collapseCard();
     else openCard(index);
+  }
+
+  function beginSession(index) {
+    const tile = tileOf(index);
+    if (!tile || tile.channel == null) return;
+    if (ptz.session !== index) {
+      endSession();
+      ptz.session = index;
+      ptz.enabled = false;
+      ptz.commands = new Set();
+      $('ptzPreset').innerHTML = '';
+      paintButtons();
+      paintIndicators();
+      applyTarget(tile.channel);
+    }
+    openCard(index);
   }
 
   /** Shows the PTZ button on every visible tile whose channel can be steered. */
@@ -388,24 +454,36 @@
       const show = allowed && tile.visible && tile.channel != null && usable(await commandsOf(tile.channel));
       if (seq !== ptz.tilesSeq) return;
       btn.classList.toggle('hidden', !show);
-      if (!show && ptz.openTile === tile.index) closeCard();
+      // A tile that cannot steer cannot hold the session either.
+      if (!show && ptz.session === tile.index) endSession();
     }
+    if (seq !== ptz.tilesSeq) return;
+    syncSession();
   }
 
-  async function applyChannel(camera) {
+  /** The session follows its tile's channel and ends when the tile goes away. */
+  function syncSession() {
+    if (ptz.session == null) return;
+    const tile = tileOf(ptz.session);
+    if (!tile || !tile.visible || !tileShown(ptz.session) || tile.channel == null) { endSession(); return; }
+    if (tile.channel !== ptz.camera) applyTarget(tile.channel);
+  }
+
+  /** Arms the controls for one channel; an unusable channel ends the session. */
+  async function applyTarget(camera) {
+    if (ptz.session == null) return;
     const seq = ++ptz.applySeq;
     stopAll();                      // stop movement on the previous channel
     ptz.camera = camera;
     ptz.enabled = false;
-    // The card belongs to one tile: selecting another tile closes it.
-    if (ptz.openTile != null && ptz.openTile !== activeIndex()) closeCard();
-    const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
-    for (const video of videos) video.classList.remove('ptz-active');
-    if (camera == null || !(await ptz.allowed)) { closeCard(); return; }
+    if (camera == null) { endSession(); return; }
+    const allowed = await ptz.allowed;
+    if (seq !== ptz.applySeq) return;
+    if (!allowed) { endSession(); return; }
     const cmds = await commandsOf(camera);
     if (seq !== ptz.applySeq) return;
     ptz.commands = cmds;
-    if (!usable(cmds)) { closeCard(); return; }   // no PTZ on this channel
+    if (!usable(cmds)) { endSession(); return; }   // no PTZ on this channel
     ptz.enabled = true;
     $('ptzPad').classList.toggle('hidden', !supports('continuouspantiltmove'));
     $('ptzZoomRow').classList.toggle('hidden', !supports('continuouszoommove'));
@@ -480,10 +558,10 @@
   }
   const padDead = (v) => (Math.abs(v) < PAD_DEAD ? 0 : (v - Math.sign(v) * PAD_DEAD) / (1 - PAD_DEAD));
 
-  /** One frame: read the stick, steer like the keys. Runs only while a PTZ tile is selected. */
+  /** One frame: read the stick, steer like the keys. Runs only while a session is armed. */
   function padLoop() {
     pad.frame = null;
-    if (!keyControl()) { pad.x = pad.y = pad.z = 0; stopPan(); stopZoom(); return; }
+    if (!active()) { pad.x = pad.y = pad.z = 0; stopPan(); stopZoom(); return; }
     const connected = Array.from(navigator.getGamepads?.() || []).find((gamepad) => gamepad && gamepad.connected);
     if (!connected) { pad.x = pad.y = pad.z = 0; stopPan(); stopZoom(); return; }
     const raw = padAxes(connected);
@@ -500,14 +578,14 @@
     const now = performance.now();
     const due = now - pad.sent > 90;
     if (!next.x && !next.y) stopPan();
-    else if ((moved || !moving.pan) && due) { pad.sent = now; startPanTilt(next.x, next.y); }
+    else if ((moved || !moving.pan) && due) { if (ptz.openTile != null) collapseCard(); pad.sent = now; startPanTilt(next.x, next.y); }
     if (!next.z) stopZoom();
-    else if ((turned || !moving.zoom) && due) { pad.sent = now; startZoom(Math.sign(next.z)); }
+    else if ((turned || !moving.zoom) && due) { if (ptz.openTile != null) collapseCard(); pad.sent = now; startZoom(Math.sign(next.z)); }
   }
 
   function startPad() {
     const pads = navigator.getGamepads?.() || [];
-    if (pad.frame == null && keyControl() && Array.from(pads).some((gamepad) => gamepad && gamepad.connected)) {
+    if (pad.frame == null && active() && Array.from(pads).some((gamepad) => gamepad && gamepad.connected)) {
       pad.frame = requestAnimationFrame(padLoop);
     }
   }
@@ -556,7 +634,7 @@
     };
     video.addEventListener('pointerdown', (ev) => {
       if (ev.button !== 0 || !steering() || !$('ptzClickCenter').checked || !supports('areazoom')) return;
-      if (video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
+      if (video !== sessionVideo()) return;
       if (!videoPoint(ev)) return;
       drag = { x0: ev.clientX, y0: ev.clientY, moved: false, id: ev.pointerId };
       cancelDrag = abort;
@@ -587,10 +665,12 @@
   }
 
   function wireUi() {
+    const toggles = [];
     for (let index = 0; index < 6; index++) {
       const btn = tileEl(index, 'tilePtz');
-      // The tile's pointerdown has made it the active tile (and PTZ target) already.
       if (!btn) continue;
+      toggles.push(btn);
+      // The tile's pointerdown has selected it already; the button arms PTZ.
       btn.addEventListener('click', (ev) => { ev.stopPropagation(); toggleCard(index); });
     }
     document.querySelectorAll('#ptzPad [data-dir]').forEach((btn) => {
@@ -609,6 +689,7 @@
     });
     $('ptzPreset').addEventListener('dblclick', () => $('ptzGoPreset').click());
     $('ptzReloadPresets').addEventListener('click', loadPresets);
+    $('ptzStop').addEventListener('click', endSession);
 
     const videos = (ui() && ui().videos && ui().videos()) || [$('video')];
     $('ptzClickCenter').addEventListener('change', () => setLive(ptz.live));
@@ -621,17 +702,18 @@
       video.addEventListener('click', (ev) => {
         if (suppressClick) { suppressClick = false; return; } // end of a frame drag
         if (ev.detail > 1) return; // double-click belongs to the tile zoom
-        if (!steering() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
+        if (!steering() || video !== sessionVideo()) return;
         if (!$('ptzClickCenter').checked || !supports('center')) return;
         const p = videoPoint(ev);
         if (!p) return;
         send({ center: `${p.x},${p.y}`, imagewidth: String(p.w), imageheight: String(p.h) });
       });
       video.addEventListener('wheel', (ev) => {
-        if (!keyControl() || video !== ((ui() && ui().activeVideo && ui().activeVideo()) || video)) return;
+        if (!active() || video !== sessionVideo()) return;
         if (!$('ptzClickCenter').checked || !supports('areazoom')) return;
         ev.preventDefault();
         if (wheelTimer) return;                      // throttle: max. 1 command / 400 ms
+        if (ptz.openTile != null) collapseCard();    // steering hides the card
         wheelTimer = setTimeout(() => { wheelTimer = null; }, 400);
         const p = videoPoint(ev);
         if (!p) return;
@@ -641,18 +723,27 @@
       }, { passive: false });
     }
 
-    // PTZ keys act on the selected PTZ tile, card open or not. Capture phase, so
-    // no key falls through to a shortcut (J/K/L, 1-6, + / - stay global).
+    // PTZ keys act on the armed tile, card open or not. Capture phase, so no key
+    // falls through to a shortcut (J/K/L, 1-6, + / - stay global).
     document.addEventListener('keydown', (ev) => {
-      if (ev.altKey || ev.ctrlKey || ev.metaKey || typing() || modalOpen()) return;
+      if (ev.altKey || ev.ctrlKey || ev.metaKey || modalOpen()) return;
+      // Esc folds the card away first; the session stays armed.
+      if (ev.key === 'Escape' && ptz.openTile != null) {
+        ev.preventDefault();
+        collapseCard();
+        return;
+      }
+      if (typing()) return;
       const pan = PAN_KEYS[ev.code];
       const zoom = ZOOM_KEYS[ev.code];
       if (!pan && !zoom) return;
-      if (!keyControl()) return;
+      if (!active()) return;
       if (pan && !supports('continuouspantiltmove')) return;
       if (zoom && !supports('continuouszoommove')) return;
       ev.preventDefault();
       if (ev.repeat) return;
+      // Steering folds the card away, so it never covers the picture for long.
+      if (ptz.openTile != null) collapseCard();
       if (pan) {
         if (panKeys.has(ev.code)) return;
         panKeys.add(ev.code);
@@ -671,6 +762,21 @@
       if (!panKeys.size && !zoomKeys.size) stopKeyRepeat();
       if (used) ev.preventDefault();
     }, { capture: true });
+
+    // A click anywhere outside the card folds it away; the yellow button keeps
+    // the session and brings it back. A click into the armed picture steers once
+    // (center) and folds afterwards, so it is handled after the video's click.
+    const outsideClick = (ev) => ptz.openTile != null
+      && !$('ptzCard').contains(ev.target)
+      && !toggles.some((btn) => btn.contains(ev.target));
+    document.addEventListener('click', (ev) => {
+      if (!outsideClick(ev)) return;
+      if (sessionVideo()?.contains(ev.target)) return;
+      collapseCard();
+    }, true);
+    document.addEventListener('click', (ev) => {
+      if (outsideClick(ev) && sessionVideo()?.contains(ev.target)) collapseCard();
+    });
 
     // Safety: always stop on leaving / losing focus
     const halt = () => {
@@ -693,11 +799,13 @@
   // Listeners first (synchronously), so no event from app.js is missed
   document.addEventListener('microvms:mode', (ev) => {
     const mode = ev.detail.mode;
-    // The archive has nothing to steer: switching there closes the card.
-    if (mode === 'playback' || mode === 'seeking') closeCard();
-    if (ptz.enabled) setLive(mode === 'live'); else ptz.live = mode === 'live';
+    // The archive has nothing to steer: the card folds away. The session stays
+    // armed (yellow button) and steers again once live view is back. A live
+    // stream that is merely reconnecting keeps its card.
+    if ((mode === 'playback' || mode === 'seeking' || mode === 'paused') && ptz.openTile != null) collapseCard();
+    setLive(mode === 'live');
   });
-  document.addEventListener('microvms:channel', (ev) => applyChannel(ev.detail.channel));
+  document.addEventListener('microvms:channel', syncSession);
   document.addEventListener('microvms:tiles', refreshButtons);
   wireUi();
   ptz.allowed = checkAccess();

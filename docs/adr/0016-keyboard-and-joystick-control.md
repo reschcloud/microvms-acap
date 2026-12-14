@@ -1,6 +1,6 @@
 # ADR 0016: Global shortcuts, contextual PTZ keys, and joystick control
 
-**Status:** Accepted, implemented (2026-11-30)
+**Status:** Accepted, implemented (2026-11-30); PTZ keys superseded by 0029
 
 ## Context
 
