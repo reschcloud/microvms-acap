@@ -18,7 +18,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0010](0010-single-tools-sidebar-and-desktop-keyboard.md) | One tools sidebar, calm tiles, desktop-first keyboard use | accepted, parts superseded by 0013/0016 |
 | [0011](0011-audio-and-recording-ownership.md) | Per-tile audio with mute fallback; recordings owned by AXIS OS | accepted, refined by 0013 |
 | [0012](0012-explicit-no-footage-state.md) | Explicit no-footage state for held tiles | accepted |
-| [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018 |
+| [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018/0026 |
 | [0014](0014-g711-audio-via-web-audio.md) | G.711 audio through Web Audio | implemented, camera test pending |
 | [0015](0015-pinned-settings-and-stream-threshold.md) | Pinned settings, stream threshold and hatched future | implemented; outgoing animation superseded by 0024 |
 | [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted |
@@ -31,3 +31,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0023](0023-design-principles.md) | Follow the shared design principles, with deviations | accepted |
 | [0024](0024-bandwidth-display-and-remaining-animation.md) | Bandwidth figures as 15 s means, network branch shows the rest | accepted |
 | [0025](0025-anonymous-live-view.md) | Without a login the app shows what the camera allows, without login dialogs | accepted |
+| [0026](0026-single-centered-tile-bar.md) | One centered tab under each tile | accepted |

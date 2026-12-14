@@ -2,7 +2,8 @@
 
 **Status:** Accepted, implemented (2026-11-27). Supersedes the sidebar and tile
 styling parts of ADR 0010 and the "store audio as off" rule of ADR 0011. The
-export-mode and clip-list parts are superseded by ADR 0018.
+export-mode and clip-list parts are superseded by ADR 0018; the two-tab tile
+layout is superseded by ADR 0026.
 
 ## Context
 

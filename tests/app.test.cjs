@@ -831,8 +831,11 @@ test('play/pause sits between two equal halves and held tiles without footage sh
   assert.ok(transport.indexOf('id="btnPause"') < transport.lastIndexOf('class="transport-half"'));
   assert.match(css, /\.transport\s*\{[^}]*grid-template-columns:\s*1fr auto 1fr/);
   assert.match(css, /\.video-wrap\.no-recording \.clock\s*\{\s*display:\s*none/);
-  // The channel name is a tab outside the picture, not an overlay on it.
-  assert.match(css, /\.video-wrap > \.tile-label\s*\{[^}]*position:\s*static/);
+  // Name, time and tools share one tab centered below the picture, not an overlay on it.
+  assert.match(css, /\.video-wrap > \.tile-bar\s*\{[^}]*order:\s*1[^}]*align-self:\s*center/);
+  const bar = html.match(/<div class="tile-bar">([\s\S]*?)\n {10}<\/div>/)[1];
+  assert.match(bar, /class="tile-label"/);
+  assert.match(bar, /class="tile-tools"/);
   assert.doesNotMatch(html, /jumpForm|jumpTime|btnClip/);
 });
 
