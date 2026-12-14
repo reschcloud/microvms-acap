@@ -36,3 +36,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0028](0028-count-camera-downloads.md) | Count camera downloads in the traffic figure | accepted |
 | [0029](0029-explicit-ptz-session.md) | An explicit PTZ session per tile | accepted |
 | [0030](0030-archive-follows-storage.md) | The archive follows the storage, not the recording list | accepted |
+| [0031](0031-package-by-embedded-development-version.md) | Package by embedded development version, not by AXIS OS number | accepted |

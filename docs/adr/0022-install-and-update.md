@@ -1,6 +1,6 @@
 # 0022 – Install and update the `.eap` through Axis Apps
 
-- Status: accepted
+- Status: accepted; package selection superseded by 0031
 - Date: 2026-12-09
 
 ## Context

@@ -22,14 +22,18 @@ und für Aufzeichnungen eine eingerichtete SD-Karte oder NAS-Freigabe.
 | AXIS OS | Paket |
 | --- | --- |
 | 12.11 und neuer | `Micro_VMS_<version>_all.eap` |
-| 9.70–10.x | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
-| 8.x und älter (experimentell) | `Micro_VMS_<version>_armv7hf_os8exp.eap` bzw. `..._aarch64_os8exp.eap` |
+| 11.11–12.10 | `Micro_VMS_<version>_armv7hf_os11.eap` bzw. `..._aarch64_os11.eap` |
+| 9.70–11.10 | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
+| 8.x und älter (experimentell) | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
 
 `armv7hf` ist die ältere 32-Bit-Architektur, `aarch64` die 64-Bit-Architektur.
-`os9`/`os8exp` bezeichnen die Ziel-Firmware, nicht die App-Version. Alle Pakete enthalten
+`os9`/`os11` bezeichnen die Ziel-Firmware-Generation, nicht die App-Version. Alle Pakete enthalten
 dieselbe App-Version. Bei Unsicherheit die Kamera-Datenblätter oder die vorhandene Firmware
-prüfen. Die 9.x/8.x-Pakete sind noch nicht auf echter Hardware getestet; besonders Export
-und Diagnose können dort eingeschränkt sein.
+prüfen. Entscheidend ist die *Embedded-Development-Version* der Kamera: AXIS OS 9.70–11.10
+meldet 2.x und braucht `_os9`, AXIS OS 11.11–12.10 meldet 3.0 und braucht `_os11`. Eine
+zu hoch angesetzte Version lehnt der Installer mit „require at least version …“ ab. Die
+9.x-/10.x-/11.x-Pakete sind noch nicht auf echter Hardware getestet; besonders Export und
+Diagnose können dort eingeschränkt sein.
 
 ## Update
 
@@ -166,10 +170,10 @@ Voraussetzung: Docker.
 
 Ergebnis:
 - `build/Micro_VMS_<version>_all.eap` – ein Paket für **armv7hf und aarch64**, AXIS OS 12.11+.
-- `build/Micro_VMS_<version>_armv7hf_os9.eap` und `..._aarch64_os9.eap` – Legacy-Pakete mit ACAP-3-`package.conf` für **AXIS OS 9.70+** (gebaut mit ACAP SDK 3.1, ohne Neukompilieren der Web-/Shell-App). Auf 9.70/9.80 ist ein Kameratest nötig; die Web-App selbst ist identisch.
-- `build/Micro_VMS_<version>_armv7hf_os8exp.eap` und `..._aarch64_os8exp.eap` – experimentelle Pakete für ältere ACAP-2-Firmwaren. Sie werden aus demselben Code gebaut, sind aber nicht getestet; APIs und App-Start können dort eingeschränkt sein.
+- `build/Micro_VMS_<version>_armv7hf_os9.eap` und `..._aarch64_os9.eap` – Legacy-Pakete mit ACAP-3-`package.conf` für die **Embedded-Development-Version 2.x** (AXIS OS 9.70–11.10, auf 8.x experimentell; gebaut mit ACAP SDK 3.1, ohne Neukompilieren der Web-/Shell-App).
+- `build/Micro_VMS_<version>_armv7hf_os11.eap` und `..._aarch64_os11.eap` – Legacy-Pakete für die **Embedded-Development-Version 3.0** (AXIS OS 11.11–12.10). Auf 11.11/12.x ist ein Kameratest nötig; die Web-App selbst ist identisch.
 
-Alle Pakete tragen **dieselbe App-Version** aus `app/manifest.json`; `os9` und `os8exp` sind nur Ziel-Firmware-Marker, keine zusätzlichen Versionsstellen. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_6_1_all.eap`.
+Alle Pakete tragen **dieselbe App-Version** aus `app/manifest.json`; `os9` und `os11` sind nur Ziel-Firmware-Marker, keine zusätzlichen Versionsstellen. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_6_1_all.eap`.
 
 ### Tests
 

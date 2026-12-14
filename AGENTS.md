@@ -41,9 +41,10 @@ shellcheck -s sh -S warning build.sh build-legacy.sh app/microvms scripts/releas
 
 `./build.sh` replaces the entire ignored `build/` directory with the packaged app tree
 and then calls `./build-legacy.sh`. It produces `build/Micro_VMS_<version>_all.eap`
-(AXIS OS 12.11+), ACAP-3 packages `build/Micro_VMS_<version>_{armv7hf,aarch64}_os9.eap`
-(AXIS OS 9.70+) and experimental `build/Micro_VMS_<version>_{armv7hf,aarch64}_os8exp.eap`
-(older ACAP 2, see `Dockerfile.legacy`). Version dots become underscores. Edit `app/`, not
+(AXIS OS 12.11+), `build/Micro_VMS_<version>_{armv7hf,aarch64}_os9.eap` (ACAP 2
+runtime, AXIS OS 9.70–11.10) and `build/Micro_VMS_<version>_{armv7hf,aarch64}_os11.eap`
+(ACAP 3 runtime, AXIS OS 11.11–12.10) (see `Dockerfile.legacy`). Version dots become
+underscores. Edit `app/`, not
 `build/`.
 
 For an end-to-end smoke test, install the `.eap` in Axis Apps, start it, and open
@@ -100,8 +101,8 @@ same-origin VAPIX/RTSP-over-WebSocket endpoints.
 - Write `docs/release-notes/vX.Y.Z.md` first (user's point of view, German), including a
   `## Beim Update beachten` section ("Keine." if there are none), then run
   `./scripts/release.sh X.Y.Z`. The script checks the tree, notes, version and tag.
-- Every release note includes the package-selection table (`_all`, `_armv7hf_os9`,
-  `_aarch64_os9`, `_armv7hf_os8exp`, `_aarch64_os8exp`) and states that `os9`/`os8exp` are
+- Every release note includes the package-selection table (`_all`, `_armv7hf_os11`,
+  `_aarch64_os11`, `_armv7hf_os9`, `_aarch64_os9`) and states that `os9`/`os11` are
   firmware targets, not version parts.
 - The tag starts `.github/workflows/release.yml`; it runs the CI checks, builds and
   publishes the `.eap` files, and fails if the tag and the version in `app/manifest.json`
