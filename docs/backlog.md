@@ -2,6 +2,61 @@
 
 Keine Zusagen, nur gesammelte Vorschläge mit dem nötigen Kontext.
 
+## App per API steuerbar machen (Idee, 2026-12-14)
+
+Stand: Micro VMS ist eine reine Browser-App ohne eigenen Server (ADR 0001). Der
+Zustand – Raster, Kanal, Live/Archiv, gewählte Zeit, PTZ-Sitzung – lebt in einem
+Browser-Tab; andere Systeme können ihn nicht auslesen oder setzen. Wer die App
+auf einem Wanddisplay, in einer Leitstelle oder per Skript steuern will, müsste
+im Browser klicken.
+
+Ziel: eine kleine, dokumentierte Steuerfläche, ohne den Browser-only-Ansatz
+aufzugeben. Wichtig ist die Unterscheidung:
+
+- **Ansicht steuern** (Raster, Kanal, Live/Archiv, Zeit): Das ist App-Zustand,
+  den nur die geöffnete Seite kennt.
+- **Kamera steuern** (PTZ, Aufnahme, Export): Das kann die Kamera bereits über
+  VAPIX (`ptz.cgi`, `record/…`); dafür braucht es die App nicht als Vermittler.
+
+Mögliche Wege, vom kleinen zum großen Schritt:
+
+- **Deep Link / URL-Parameter:** `index.html#layout=4&channel=2&time=…&ptz=1`
+  öffnet die App in einer definierten Ansicht. Löst „Wanddisplay soll morgens
+  Kanal 2 im 4er-Raster zeigen“, braucht keinen Server und keine neuen Rechte.
+  Kein Laufzeit-Kanal: Änderungen müssen neu geladen werden.
+- **Kamera-Parameter als Befehlskanal:** Die App deklariert eine eigene
+  `paramConfig`-Gruppe (z. B. `root.microvms`). Externe Systeme schreiben
+  `action=…`, `layout=…`, `channel=…`, `time=…` per `param.cgi`; die offene Seite
+  pollt die Gruppe und führt den letzten Befehl aus. Nutzt die Kamera-Anmeldung,
+  kein zusätzlicher Prozess. Achtung: Parameter sind persistente Konfiguration
+  (Flash-Verschleiß bei häufigen Kommandos), und mehrere offene Tabs müssten
+  sich auf „einer führt aus“ einigen.
+- **Begleitdienst in der App:** Ein kleiner HTTP-/WebSocket-Dienst als ACAP
+  Native Service, den die Seite abonniert. Das wäre die saubere API, verletzt
+  aber den Kern von ADR 0001 (kein eigener Server) und braucht ein neues Paket
+  mit SDK-Binary – nur wenn der Bedarf wirklich dauerhaft ist.
+- **postMessage/iframe:** Eingebettet in ein Dashboard kann die Elternseite
+  Befehle senden. Einfach, aber auf Einbettung beschränkt; die App wird sonst
+  direkt geöffnet.
+
+Offene Fragen vor der Umsetzung:
+
+- **Wer steuert?** Ein einzelner Bediener (ein Tab) oder mehrere Betrachter? Das
+  entscheidet, ob ein Kamera-Parameter alle oder nur den nächsten Tab betrifft.
+- **Sicherheit:** Kommandos laufen über die Kamera-Anmeldung; ein Betrachter
+  ohne Schreibrechte darf keine Ansicht umschalten. Rechte und Zielgruppe klären.
+- **Semantik:** „Letzter Befehl gewinnt“, Idempotenz, Zeitzonen und die
+  gemeinsame Uhr (ADR 0006); ein Zeitsprung muss wie ein Klick auf die Timeline
+  wirken.
+- **Rückmeldung:** Soll die App ihren Zustand zurückschreiben (Status-Parameter)?
+  Das erhöht die Schreiblast; ohne Rückmeldung weiß der Aufrufer nur, dass der
+  Befehl angekommen ist.
+- **Flash:** Häufige Parameter-Schreibvorgänge vermeiden; Kommandos bündeln und
+  nur bei echter Automatisierung schreiben, nicht im Sekundentakt.
+
+Empfehlung für einen ersten Schritt: Deep Links für „öffne in Ansicht X“; erst
+wenn ein System wirklich laufend umschalten muss, den Parameter-Kanal bauen.
+
 ## Diagnose-Schema: ruhigere Animationen und „gesamter Verkehr“ (offen, 2026-12-01)
 
 Stand: Das Schema in den Einstellungen zeigt Kamera, Browser und zwei grüne
