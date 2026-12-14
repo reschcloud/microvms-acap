@@ -17,7 +17,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     setView, draw, createTile, goLiveAll, activeTile, stopPipeline,
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
-    flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate,
+    flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate, downloadRate, recordDownload,
     compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn };
 })();`);
 
@@ -38,6 +38,15 @@ const recording = (id, start = fixtureTime, stop = start + 60000, attrs = {}, ch
   recordingstatus: 'completed', ...attrs,
 }, children);
 const bad = (status) => ({ ok: false, status, statusText: 'test error' });
+/** A complete mocked camera file: a streamed body and a content type. */
+function fileResponse(bytes = [1, 2, 3], type = 'video/x-matroska') {
+  const chunk = Uint8Array.from(bytes);
+  return {
+    ok: true, status: 200,
+    headers: { get: (key) => (String(key).toLowerCase() === 'content-type' ? type : null) },
+    body: new ReadableStream({ start(c) { c.enqueue(chunk); c.close(); } }),
+  };
+}
 const tick = () => new Promise(setImmediate);
 function deferred() {
   let resolve;
@@ -162,6 +171,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   let handler = startRoute ? (url, opts) => startRoute(url, opts) ?? defaults(url, opts) : defaults;
   const context = {
     document: doc, location: { origin: 'https://camera.invalid', reload() { reloads.push(1); } }, Date, URLSearchParams, AbortController, AbortSignal,
+    Blob, ReadableStream, TextDecoder, TextEncoder,
     URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:mock', revokeObjectURL() {} }),
     MediaSource: mediaSource === undefined ? class {} : mediaSource, ManagedMediaSource: managedMediaSource,
     matchMedia: (q) => ({ matches: phone && q.includes('max-width: 760px'), addEventListener() {} }),
@@ -332,18 +342,24 @@ test('multi-channel export writes one file per selected channel without a clip l
   app.state.sourceCatalog = ['1', '2'];
   app.state.tiles[1].channel = 2;
   app.state.tiles[1].visible = true;
-  app.route(() => recordings(2,
-    recording('one', fixtureTime, fixtureTime + 60000, { source: '1' }),
-    recording('two', fixtureTime, fixtureTime + 60000, { source: '2' }),
-  ));
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) return fileResponse();
+    return recordings(2,
+      recording('one', fixtureTime, fixtureTime + 60000, { source: '1' }),
+      recording('two', fixtureTime, fixtureTime + 60000, { source: '2' }),
+    );
+  });
   await app.doExport(fixtureTime, fixtureTime + 30000);
-  assert.equal(app.downloads.length, 2);
-  assert.match(app.downloads[0], /recordingid=one/);
-  assert.match(app.downloads[0], /_ch1/);
+  const exports = app.requests.filter((u) => u.pathname.includes('exportrecording.cgi'));
+  assert.equal(exports.length, 2);
+  assert.equal(app.downloads.length, 2, 'both exports arrive as local Blobs');
+  assert.match(exports[0].href, /recordingid=one/);
+  assert.match(exports[0].href, /_ch1/);
   // Every export carries the camera host in its file name.
-  assert.match(decodeURIComponent(app.downloads[0]), /filename=axis-1\.lab_export_ch1_/);
-  assert.match(app.downloads[1], /recordingid=two/);
-  assert.match(app.downloads[1], /_ch2/);
+  assert.match(decodeURIComponent(exports[0].href), /filename=axis-1\.lab_export_ch1_/);
+  assert.match(app.names[0], /^axis-1\.lab_export_ch1_.*\.mkv$/);
+  assert.match(exports[1].href, /recordingid=two/);
+  assert.match(app.names[1], /^axis-1\.lab_export_ch2_.*\.mkv$/);
   assert.doesNotMatch(readFileSync(require.resolve('../app/html/index.html'), 'utf8'), /id="expLinks"/);
   assert.match(app.element('expInfo').textContent, /exp\.channelDone/);
   assert.match(app.element('expInfo').textContent, /"f":2/);
@@ -756,7 +772,10 @@ test('an unplayable auto profile falls back to the camera default once', async (
 test('export mode keeps the timeline and lets you draw a range to resize and move', async () => {
   const app = await browser();
   const T = fixtureTime + 120000;
-  app.route(() => recordings(1, recording('clip', fixtureTime, fixtureTime + 600000)));
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) return fileResponse();
+    return recordings(1, recording('clip', fixtureTime, fixtureTime + 600000));
+  });
   await app.playAt(T);
   app.setView(T - 5 * 60000, T + 5 * 60000, { fetch: false });
   await app.refreshRecordings();
@@ -807,7 +826,9 @@ test('export mode keeps the timeline and lets you draw a range to resize and mov
 
   button.events.click();
   await ticks();
-  assert.match(app.downloads[0], /recordingid=clip/);
+  assert.match(app.requests.find((u) => u.pathname.includes('exportrecording.cgi')).href, /recordingid=clip/);
+  assert.equal(app.downloads[0], 'blob:mock');
+  assert.match(app.names[0], /\.mkv$/);
   assert.match(app.element('expInfo').textContent, /exp\.done/);
 
   // Changing the range drops the previous export summary.
@@ -1126,6 +1147,9 @@ test('the layout selector switches 1/2/4/6 and keeps the first six channels', as
 test('each tile saves its own picture: live JPEG endpoint, playback and paused frames', async () => {
   const app = await browser();
   app.state.device.hostname = 'axis-1.lab';
+  app.route((url) => (url.pathname.endsWith('/jpg/image.cgi')
+    ? fileResponse([0xff, 0xd8, 0xff], 'image/jpeg')
+    : undefined));
   const camera = app.element('tileSnapshot');
   assert.match(app.element('modeBadge').textContent, /connecting/);
   assert.equal(camera.disabled, true, 'no picture yet');
@@ -1136,8 +1160,11 @@ test('each tile saves its own picture: live JPEG endpoint, playback and paused f
   assert.equal(app.element('btnArchive').classList.contains('active'), false);
   assert.equal(camera.disabled, false);
   camera.events.click({ stopPropagation() {} });
-  assert.match(app.downloads[0], /\/axis-cgi\/jpg\/image.cgi/);
+  await ticks();
+  assert.match(app.requests.find((u) => u.pathname.endsWith('/jpg/image.cgi')).href, /\/axis-cgi\/jpg\/image\.cgi/);
+  assert.equal(app.downloads[0], 'blob:mock');
   assert.match(app.names[0], /^axis-1\.lab_snapshot_/);
+  assert.ok(app.downloadRate() > 0, 'the snapshot JPEG counts as traffic to this browser');
 
   app.state.tiles[0].video.videoWidth = 640;
   app.state.tiles[0].video.videoHeight = 360;
@@ -1275,10 +1302,13 @@ test('a sole catalog source belongs to the first enabled channel on a two-view c
 test('an ambiguous lookup offers explicit playback and exports only the opened recording', async () => {
   const app = await browser();
   app.state.channelCount = 2;
-  app.route(() => recordings(2,
-    recording('ambiguous', fixtureTime, undefined, { source: '1' }),
-    recording('missing', fixtureTime, undefined, { source: '' }),
-  ));
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) return fileResponse();
+    return recordings(2,
+      recording('ambiguous', fixtureTime, undefined, { source: '1' }),
+      recording('missing', fixtureTime, undefined, { source: '' }),
+    );
+  });
   await app.playAt(fixtureTime + 10000);
   assert.equal(app.state.mode, 'paused');
   assert.equal(app.state.pipeline, null);
@@ -1290,10 +1320,12 @@ test('an ambiguous lookup offers explicit playback and exports only the opened r
   assert.equal(app.state.pipeline.parameters[0], 'recordingid=ambiguous');
   assert.match(app.element('manualSourceInfo').textContent, /manualSource/);
   await app.doExport(fixtureTime, fixtureTime + 30000);
-  assert.equal(app.messages.length, 0);
+  const exports = app.requests.filter((u) => u.pathname.includes('exportrecording.cgi'));
+  assert.equal(exports.length, 1);
+  assert.match(exports[0].href, /recordingid=ambiguous/);
+  assert.doesNotMatch(exports[0].href, /_ch1/);
   assert.equal(app.downloads.length, 1);
-  assert.match(app.downloads[0], /recordingid=ambiguous/);
-  assert.doesNotMatch(app.downloads[0], /_ch1/);
+  assert.equal(app.downloads[0], 'blob:mock');
   app.goLive();
   second.events.click();
   assert.equal(app.state.mode, 'live');
@@ -1397,10 +1429,16 @@ test('mkvconcat merges equal video parameters and splits when they differ', asyn
 
 test('an export downloads immediately without a confirmation dialog', async () => {
   const app = await browser();
-  app.route(() => recordings(1, recording('clip', fixtureTime + 1000, fixtureTime + 20000)));
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) return fileResponse();
+    return recordings(1, recording('clip', fixtureTime + 1000, fixtureTime + 20000));
+  });
   await app.doExport(fixtureTime, fixtureTime + 30000);
   assert.equal(app.messages.length, 0);
-  assert.match(app.downloads[0], /recordingid=clip/);
+  const url = app.requests.find((u) => u.pathname.includes('exportrecording.cgi'));
+  assert.match(url.href, /recordingid=clip/);
+  assert.equal(app.downloads[0], 'blob:mock', 'fetched through the page, then saved');
+  assert.ok(app.downloadRate() > 0, 'the export counts as traffic to this browser');
   assert.match(app.element('expInfo').textContent, /exp\.done/);
 });
 
@@ -1429,6 +1467,7 @@ test('an export over several recordings merges every clip into one file', async 
   assert.equal(app.downloads.length, 1, 'one merged file, not one per clip');
   assert.match(app.downloads[0], /^blob:/);
   assert.ok(app.names[0].endsWith('.mkv'));
+  assert.ok(app.downloadRate() > 0, 'merged parts count as traffic to this browser');
   assert.match(app.element('expInfo').textContent, /exp\.done/);
   assert.equal(app.element('expHint').classList.contains('hidden'), true);
 });
@@ -2315,6 +2354,21 @@ test('the outgoing display is a 15 s mean; the animation shows the rest after th
   app.updateBandwidth();
   assert.equal(app.remainingRate(), 5_000_000, '8 Mbit/s total minus 3 Mbit/s to the browser');
   assert.equal(app.flow.out.target, app.flowTarget(2_500_000), 'animation mean of 0 and 5 Mbit/s');
+});
+
+test('the incoming figure counts camera downloads and the branch subtracts them', async () => {
+  const app = await browser();
+  app.route((url) => {
+    if (url.pathname.includes('exportrecording.cgi')) return fileResponse(new Uint8Array(3_750_000));
+    return recordings(1, recording('clip', fixtureTime, fixtureTime + 20000));
+  });
+  app.setStreamInfo(true);
+  await app.doExport(fixtureTime, fixtureTime + 30000);
+  // 3.75 MB within the 15 s window are 2 Mbit/s.
+  assert.equal(Math.round(app.downloadRate()), 2_000_000);
+  app.updateBandwidth();
+  assert.match(app.element('netRate').textContent, /net\.rate.*2\.0 Mbit\/s/);
+  assert.equal(app.remainingRate(undefined, 5_000_000), 3_000_000, 'the download is browser traffic');
 });
 
 test('the 15 s display window forgets old samples and separates incoming from remaining', async () => {

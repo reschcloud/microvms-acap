@@ -1,6 +1,6 @@
 # 0027 – The traffic figure counts tile streams, not downloads
 
-- Status: accepted
+- Status: superseded by 0028
 - Date: 2026-12-14
 
 ## Context

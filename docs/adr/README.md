@@ -29,7 +29,8 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0021](0021-license-eupl-1-2.md) | License under EUPL-1.2 | accepted |
 | [0022](0022-install-and-update.md) | Install and update the `.eap` through Axis Apps | accepted |
 | [0023](0023-design-principles.md) | Follow the shared design principles, with deviations | accepted |
-| [0024](0024-bandwidth-display-and-remaining-animation.md) | Bandwidth figures as 15 s means, network branch shows the rest | accepted, meaning refined by 0027 |
+| [0024](0024-bandwidth-display-and-remaining-animation.md) | Bandwidth figures as 15 s means, network branch shows the rest | accepted, meaning refined by 0028 |
 | [0025](0025-anonymous-live-view.md) | Without a login the app shows what the camera allows, without login dialogs | accepted |
 | [0026](0026-single-centered-tile-bar.md) | One centered tab under each tile | accepted |
-| [0027](0027-traffic-figure-counts-streams.md) | The traffic figure counts tile streams, not downloads | accepted |
+| [0027](0027-traffic-figure-counts-streams.md) | The traffic figure counts tile streams, not downloads | superseded by 0028 |
+| [0028](0028-count-camera-downloads.md) | Count camera downloads in the traffic figure | accepted |

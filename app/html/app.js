@@ -371,6 +371,41 @@
     a.remove();
   }
 
+  /**
+   * Fetch a camera file through the page so its bytes reach the traffic figure,
+   * and keep it in memory until it is saved. Exports and snapshots used to be
+   * browser-native downloads, whose bytes no page can see (ADR 0028).
+   */
+  async function fetchCameraFile(url, { signal, onProgress, failMessage } = {}) {
+    const res = await fetch(url, { credentials: credentialsMode(), cache: 'no-store', signal });
+    const type = res.headers?.get?.('content-type') || '';
+    if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
+      await res.body?.cancel?.();
+      throw new Error(failMessage ? failMessage(res.status) : `HTTP ${res.status}`);
+    }
+    const chunks = [];
+    let bytes = 0;
+    const reader = res.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      chunks.push(value);
+      bytes += value.byteLength;
+      recordDownload(value.byteLength);
+      onProgress?.(bytes);
+    }
+    return { blob: new Blob(chunks, { type }), bytes };
+  }
+
+  /** Fetch a camera file, count it for the diagnostics and save it under `name`. */
+  async function downloadCameraFile(url, name, opts) {
+    const { blob } = await fetchCameraFile(url, opts);
+    const objectUrl = URL.createObjectURL(blob);
+    download(objectUrl, name);
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 10 * MIN);
+  }
+
   // ------------------------------------------------------------ Channels & streams
 
   const multiChannel = () => state.channelCount > 1;
@@ -3002,9 +3037,20 @@
     return `/axis-cgi/record/export/exportrecording.cgi?${p}`;
   }
 
-  /** A range with a single segment: let the camera deliver that one file. */
-  function exportDirect(c, base) {
-    download(exportUrl(c, `${base}_${fmtStamp(c.s)}`), '');
+  /** A range with a single segment: fetch that one file through the page and save it. */
+  async function exportDirect(c, base, signal) {
+    const name = `${base}_${fmtStamp(c.s)}.mkv`;
+    let lastPaint = 0;
+    await downloadCameraFile(exportUrl(c, `${base}_${fmtStamp(c.s)}`), name, {
+      signal,
+      failMessage: (status) => t('exp.partFailed', { n: 1, status }),
+      onProgress: (bytes) => {
+        const now = Date.now();
+        if (now - lastPaint < 200) return;
+        lastPaint = now;
+        $('expInfo').textContent = t('exp.loading', { part: 1, parts: 1, bytes: fmtBytes(bytes) });
+      },
+    });
     return { durationMs: c.e - c.s, parts: 1 };
   }
 
@@ -3022,6 +3068,7 @@
     });
     const titleParts = [$('deviceName').textContent || 'Axis'];
     if (clipChannel) titleParts.push(clipChannel);
+    let counted = 0;
     const result = await window.MkvConcat.concat(sources, {
       includeAudio,
       // A cropped camera export can start at a preceding keyframe, so leave
@@ -3029,6 +3076,9 @@
       startTimes: chosen.map((c) => (c.s === c.r.start ? c.s : null)),
       title: titleParts.join(' – '),
       onProgress: ({ part, parts, bytes }) => {
+        // The library reports cumulative bytes; count what is new for the traffic figure.
+        recordDownload(Math.max(0, bytes - counted));
+        counted = Math.max(counted, bytes);
         $('expInfo').textContent = [label, t('exp.loading', { part, parts, bytes: fmtBytes(bytes) })]
           .filter(Boolean).join(' · ');
       },
@@ -3135,7 +3185,7 @@
           // one merged file per format, not one file per clip.
           let fileCount = 1;
           if (chosen.length === 1 && includeAudio) {
-            exportDirect(chosen[0], base);
+            await exportDirect(chosen[0], base, signal);
           } else {
             try {
               const merged = await exportMerged(chosen, base, signal, clipChannel, { includeAudio, label });
@@ -3422,7 +3472,7 @@
   }
 
   /** Traffic that is not this browser: the camera's outgoing total minus the streams here. */
-  function remainingRate(incoming = totalBitrate(), outgoing = outgoingRate()) {
+  function remainingRate(incoming = totalBitrate() + downloadRate(), outgoing = outgoingRate()) {
     return outgoing == null ? null : Math.max(0, outgoing - incoming);
   }
 
@@ -3448,6 +3498,21 @@
     const mean = list.reduce((sum, s) => sum + s.v, 0) / list.length;
     flow[kind].target = flowTarget(mean);
     startFlow();
+  }
+
+  /** Files fetched from the camera (exports, snapshots) in the last 15 s, by arrival. */
+  const downloadLog = [];
+
+  function recordDownload(bytes, now = Date.now()) {
+    if (!(bytes > 0)) return;
+    downloadLog.push({ t: now, bytes });
+    while (downloadLog.length && downloadLog[0].t < now - AVG_WINDOW) downloadLog.shift();
+  }
+
+  /** Mean download rate in bit/s over the same 15 s window as the stream figure. */
+  function downloadRate(now = Date.now()) {
+    const bytes = downloadLog.reduce((sum, s) => sum + (s.t >= now - AVG_WINDOW ? s.bytes : 0), 0);
+    return bytes * 8 * 1000 / AVG_WINDOW;
   }
 
   function renderOutgoing(rate = averageRate('out')) {
@@ -3499,14 +3564,17 @@
     updateStreamInfo();
     visibleTiles().forEach(rememberFrameRate);
     if (!streamInfoOn) return;
-    const incoming = totalBitrate();
+    const now = Date.now();
+    const downloads = downloadRate(now);
+    const incoming = totalBitrate() + downloads;
     const outgoing = outgoingRate();
-    const averageIn = sampleRate('in', incoming);
-    $('netRate').textContent = averageIn > 0
-      ? t('net.rate', { rate: formatBitrate(averageIn) })
+    // Stream mean and download mean share the same 15 s window.
+    const shown = (sampleRate('in', totalBitrate(), now) || 0) + downloads;
+    $('netRate').textContent = shown > 0
+      ? t('net.rate', { rate: formatBitrate(shown) })
       : t('net.rate.none');
-    recordFlow('in', incoming);
-    recordFlow('out', remainingRate(incoming, outgoing));
+    recordFlow('in', incoming, now);
+    recordFlow('out', remainingRate(incoming, outgoing), now);
     renderOutgoing();
   }
 
@@ -3893,13 +3961,19 @@
   $('btnPrevClip').addEventListener('click', () => stepClip(-1));
   $('btnNextClip').addEventListener('click', () => stepClip(1));
   $('btnRetryPlayback').addEventListener('click', retryPlaybackAll);
-  function takeSnapshot(tile = activeTile()) {
+  async function takeSnapshot(tile = activeTile()) {
     if (tile.channel == null) return;
     if (tile.mode === 'live' && tile.pendingSeek == null && tile.streamStatus === 'playing') {
       const p = new URLSearchParams({ camera: String(tile.channel) });
       if (tile.resolution) p.set('resolution', tile.resolution);
       const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-      download(`/axis-cgi/jpg/image.cgi?${p}`, `${hostLabel()}_snapshot${suffix}_${fmtStamp(nowCamera())}.jpg`);
+      const name = `${hostLabel()}_snapshot${suffix}_${fmtStamp(nowCamera())}.jpg`;
+      try {
+        // Through the page, so the diagnostics count this download (ADR 0028).
+        await downloadCameraFile(`/axis-cgi/jpg/image.cgi?${p}`, name);
+      } catch (e) {
+        toast(t('ctl.snapshot.failed', { msg: e.message }), true);
+      }
       return;
     }
     snapshotFromTile(tile);
