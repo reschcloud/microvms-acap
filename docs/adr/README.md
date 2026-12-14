@@ -35,3 +35,4 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0027](0027-traffic-figure-counts-streams.md) | The traffic figure counts tile streams, not downloads | superseded by 0028 |
 | [0028](0028-count-camera-downloads.md) | Count camera downloads in the traffic figure | accepted |
 | [0029](0029-explicit-ptz-session.md) | An explicit PTZ session per tile | accepted |
+| [0030](0030-archive-follows-storage.md) | The archive follows the storage, not the recording list | accepted |

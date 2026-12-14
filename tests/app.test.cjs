@@ -152,20 +152,34 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   };
   // A real addEventListener: optional chaining must not hide undefined handlers.
   const docEvents = {};
+  const bodyClasses = new Set();
   const doc = {
     documentElement: { dataset: {} }, referrer,
     getElementById: element, querySelectorAll: () => [], dispatchEvent() {},
     addEventListener(type, fn) { (docEvents[type] ||= []).push(fn); },
     events: docEvents,
     createElement: (tag) => tag === 'a' ? { click() { downloads.push(this.href); if (this.download) names.push(this.download); }, remove() {} } : element(Symbol(tag)),
-    body: { appendChild() {} },
+    body: {
+      appendChild() {},
+      classList: {
+        add: (c) => bodyClasses.add(c),
+        remove: (c) => bodyClasses.delete(c),
+        toggle: (c, on) => { const want = on === undefined ? !bodyClasses.has(c) : Boolean(on); if (want) bodyClasses.add(c); else bodyClasses.delete(c); return want; },
+        contains: (c) => bodyClasses.has(c),
+      },
+    },
   };
   const defaults = (url, opts) => {
     // Without credentials the page itself needs a login: no anonymous viewing.
     if (url.pathname.endsWith('ping.txt') && opts?.credentials === 'omit') return bad(401);
     if (url.pathname.endsWith('/record/list.cgi')) return recordings(0);
     if (url.pathname.endsWith('/listconfiguration.cgi')) return listConfigs();
-    if (url.pathname.endsWith('/disks/list.cgi')) return listDisks();
+    if (url.pathname.endsWith('/disks/list.cgi')) {
+      // A camera with a ready SD card, so the archive stays available by default.
+      return listDisks(xml('disk', {
+        diskid: 'SD_DISK', status: 'ok', totalsize: '1000', freesize: '500', diskencrypted: 'true',
+      }));
+    }
     return '';
   };
   let handler = startRoute ? (url, opts) => startRoute(url, opts) ?? defaults(url, opts) : defaults;
@@ -577,6 +591,31 @@ test('a missing SD card replaces the lock and the fill meter with a notice', asy
   assert.equal(app.element('storageLock').classList.contains('hidden'), true);
   assert.equal(app.element('storageDiskName').textContent, 'storage.sd');
   assert.equal(app.element('storageStatus').textContent, '');
+});
+
+test('without storage the archive UI disappears and the Archive button explains why', async () => {
+  const app = await browser();
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) return listDisks();
+  });
+  await app.loadStorage();
+  assert.equal(app.win.document.body.classList.contains('no-storage'), true);
+  assert.equal(app.element('btnArchive').disabled, true, 'the archive cannot open');
+  assert.equal(app.element('btnArchive').getAttribute('data-tip'), 'archive.noStorage');
+  assert.equal(app.element('btnLive').disabled, false, 'live still works');
+  // The playback controls and the timeline are hidden; the Live | Archive switch stays.
+  const css = readFileSync(require.resolve('../app/html/style.css'), 'utf8');
+  assert.match(css, /body\.no-storage \.transport\s*\{\s*visibility:\s*hidden/);
+  assert.match(css, /body\.no-storage \.timeline-panel\s*\{\s*display:\s*none/);
+
+  // A disk that can take recordings brings the archive UI back.
+  const withDisk = xml('disk', { diskid: 'NAS', status: 'ok', totalsize: '1000', freesize: '500' });
+  app.route((url) => {
+    if (url.pathname.endsWith('/disks/list.cgi')) return listDisks(withDisk);
+  });
+  await app.loadStorage();
+  assert.equal(app.win.document.body.classList.contains('no-storage'), false);
+  assert.equal(app.element('btnArchive').getAttribute('data-tip'), 'archive.go', 'the storage hint is gone');
 });
 
 test('without any recordings the transport and the archive entry stay disabled', async () => {

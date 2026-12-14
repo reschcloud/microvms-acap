@@ -2185,7 +2185,9 @@
     setTip($('btnPause'), t(allPaused ? 'ctl.play.title' : 'ctl.pause.title'));
     // Playback needs footage: gray the transport and the archive entry while the
     // timeline knows of no recordings at all (unknown or a failed query keeps them on).
-    const canPlay = state.hasRecordings !== false;
+    // Without any storage the archive is only a disabled entry point with a reason.
+    const noStore = noArchiveStorage();
+    const canPlay = state.hasRecordings !== false && !noStore;
     for (const id of ['btnPause', 'btnBack', 'btnPrevClip']) $(id).disabled = !canPlay;
     for (const id of ['btnFwd', 'btnNextClip', 'btnFrameBack', 'btnFrameFwd']) {
       $(id).disabled = !canPlay || allLive;
@@ -2197,10 +2199,11 @@
     }
     // Entering the archive only makes sense with footage; leave it usable when it
     // is already the current mode.
-    $('btnArchive').disabled = !canPlay && allLive;
+    $('btnArchive').disabled = noStore || (!canPlay && allLive);
     // Visible text names the buttons; the tooltip says what a click would do.
     setTip($('btnLive'), !allLive ? t('live.go') : !allPlaying ? t('live.retry') : '', { label: false });
-    setTip($('btnArchive'), allLive ? t('archive.go') : '', { label: false });
+    setTip($('btnArchive'), noStore ? t('archive.noStorage')
+      : allLive ? t('archive.go') : '', { label: false });
     if (tile !== activeTile()) return;
     const seeking = tile.pendingSeek != null;
     const live = tile.mode === 'live' && !seeking;
@@ -3818,6 +3821,29 @@
     }
   }
 
+  /**
+   * The disk the storage figure describes: a present SD card wins, then a
+   * working disk, then whatever the camera listed.
+   */
+  function mainDisk() {
+    const sd = state.disks?.find((d) => d.id === 'SD_DISK');
+    return (sd && sd.status !== 'disconnected' ? sd : null)
+      || state.disks?.find((d) => d.status === 'ok')
+      || state.disks?.[0];
+  }
+
+  /**
+   * True only when the camera reported its disks and none can hold recordings:
+   * no SD card in the slot (reported as disconnected) and no other storage. An
+   * unknown or forbidden disk status never hides the archive; the recording
+   * list still decides then.
+   */
+  function noArchiveStorage() {
+    if (state.storageState !== 'ready') return false;
+    const disk = mainDisk();
+    return !disk || (disk.id === 'SD_DISK' && disk.status === 'disconnected');
+  }
+
   function renderStorageMeter() {
     const nameEl = $('storageDiskName');
     const usedEl = $('storageUsed');
@@ -3826,15 +3852,10 @@
     const lockIcon = $('storageLockIcon');
     const bar = $('storageBar');
     const none = $('storageNone');
-    const sd = state.disks?.find((d) => d.id === 'SD_DISK');
-    // A present SD card wins; otherwise a working disk, then whatever was listed.
-    const disk = (sd && sd.status !== 'disconnected' ? sd : null)
-      || state.disks?.find((d) => d.status === 'ok')
-      || state.disks?.[0];
+    const disk = mainDisk();
     // No SD card in the slot (reported as disconnected) or no disk at all:
     // a notice replaces the lock and the fill meter.
-    const noCard = state.storageState === 'ready'
-      && (!disk || (disk.id === 'SD_DISK' && disk.status === 'disconnected'));
+    const noCard = noArchiveStorage();
     // The disk is one figure among the load facts, so its dot carries the state:
     // red when it cannot take recordings, orange while it is unencrypted.
     const sick = !disk || !writableDisk(disk);
@@ -3918,6 +3939,13 @@
       $('storageStatus').textContent = text;
     }
     renderStorageMeter();
+    // Without storage there is nothing to play: take the archive UI away, return
+    // any held playback to live, and let the disabled Archive button explain it.
+    const noStore = noArchiveStorage();
+    document.body?.classList?.toggle('no-storage', noStore);
+    if (noStore && state.selectMode) setSelectMode(false);   // the export range lost its timeline
+    if (noStore && visibleTiles().some((tile) => tile.mode !== 'live')) goLiveAll();
+    updateModeUi(activeTile());
   }
 
   const writableDisk = (d) => d.status === 'ok' && !d.locked && !d.readOnly && (!d.full || d.cleanup === 'fifo');
@@ -4222,9 +4250,10 @@
     if (action === 'help') { ev.preventDefault(); openHelp(); return; }
     ev.preventDefault();
     resetTheaterIdle();
-    // Playback keys do nothing while the timeline knows of no footage, matching
-    // the grayed transport buttons; they flash the button they stand for.
-    const canPlay = state.hasRecordings !== false;
+    // Playback keys do nothing while the timeline knows of no footage or the camera
+    // has no storage, matching the grayed transport buttons; they flash the button
+    // they stand for.
+    const canPlay = state.hasRecordings !== false && !noArchiveStorage();
     switch (action) {
       case 'pause':
         if (canPlay) { flashControl('btnPause'); togglePauseAll(); }

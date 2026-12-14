@@ -497,6 +497,11 @@ button.tile-icon.audio-on,
 body.no-archive .transport { visibility: hidden; }
 body.no-archive .mode-seg,
 body.no-archive .timeline-panel { display: none !important; }
+/* No storage (no SD card, no NAS): there is nothing to play, so the transport and
+   the timeline go away and the tiles take their room. The Archive button stays as
+   a grayed entry point that explains why in its tooltip. */
+body.no-storage .transport { visibility: hidden; }
+body.no-storage .timeline-panel { display: none !important; }
 /* One clock for all tiles; a tile shows its own time only when it differs. */
 .shared-clock { font-weight: var(--fw); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile-label .clock.in-sync { display: none; }
