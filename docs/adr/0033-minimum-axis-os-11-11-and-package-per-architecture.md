@@ -1,6 +1,6 @@
 # 0033 – AXIS OS 11.11 minimum, one package per architecture
 
-- Status: accepted
+- Status: superseded by 0036 (package matrix); the 11.11 minimum stays
 - Date: 2026-12-17
 
 ## Context

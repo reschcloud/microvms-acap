@@ -1,12 +1,18 @@
 {
-    "schemaVersion": "1.7.0",
+    "schemaVersion": "2.2.0",
     "acapPackageConf": {
         "setup": {
             "appName": "microvms",
             "friendlyName": "Micro VMS",
-            "vendor": "reschcloud",
-            "embeddedSdkVersion": "3.0",
+            "vendor": "axis@resch.cloud",
+            "vendorId": "1635079b5c",
             "version": "0.15.1",
+            "compatibleOsVersions": [
+                {
+                    "min": "12.10",
+                    "max": "13"
+                }
+            ],
             "runMode": "respawn"
         },
         "configuration": {

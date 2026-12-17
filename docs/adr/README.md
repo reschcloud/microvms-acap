@@ -38,6 +38,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0030](0030-archive-follows-storage.md) | The archive follows the storage, not the recording list | accepted |
 | [0031](0031-package-by-embedded-development-version.md) | Package by embedded development version, not by AXIS OS number | superseded by 0033 |
 | [0032](0032-camera-service-and-app-owned-state.md) | A camera service for app-owned state | accepted |
-| [0033](0033-minimum-axis-os-11-11-and-package-per-architecture.md) | AXIS OS 11.11 minimum, one package per architecture | accepted |
+| [0033](0033-minimum-axis-os-11-11-and-package-per-architecture.md) | AXIS OS 11.11 minimum, one package per architecture | package matrix superseded by 0036 |
 | [0034](0034-markers-on-the-camera.md) | Markers: points in time stored on the camera | accepted |
 | [0035](0035-record-on-a-live-marker-via-action-rule.md) | Record on a live marker through an action rule | accepted |
+| [0036](0036-two-manifests-for-axis-os-11-to-13.md) | One binary, two manifests: AXIS OS 11.11 to 13 | accepted |

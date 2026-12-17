@@ -4,8 +4,9 @@ updates:
   - package-ecosystem: "docker"
     directory: "/"
     schedule: { interval: "weekly", day: "monday" }
-    # Native SDK 1.15 sets the AXIS OS 11.11 floor (ADR 0033); a newer SDK line
-    # (minor or major) would raise it, so only patch updates are proposed.
+    # Native SDK 1.15 sets the AXIS OS 11.11 floor and 12.11 packages the
+    # schema-2 manifest (ADR 0036); newer SDK lines change those floors, so only
+    # patch updates are proposed.
     ignore:
       - dependency-name: "axisecp/acap-native-sdk"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]

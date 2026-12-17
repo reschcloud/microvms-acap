@@ -19,14 +19,17 @@ eingerichtete SD-Karte oder NAS-Freigabe. Für AXIS OS 9.70–11.10 bleibt Versi
    (bei signierten Firmwares ggf. vorher *Allow unsigned apps* aktivieren).
 3. App starten → **Open**, bzw. direkt `http(s)://<kamera>/local/microvms/index.html` öffnen.
 
-| Kamera | Paket |
-| --- | --- |
-| 64-Bit (aarch64, z. B. ARTPEC-8/-9, CV25) | `Micro_VMS_<version>_aarch64.eap` |
-| 32-Bit (armv7hf, z. B. ARTPEC-6/-7) | `Micro_VMS_<version>_armv7hf.eap` |
+| AXIS OS | 64-Bit (aarch64, z. B. ARTPEC-8/-9, CV25) | 32-Bit (armv7hf, z. B. ARTPEC-6/-7) |
+| --- | --- | --- |
+| 12.10 und neuer, auch 13 | `Micro_VMS_<version>_aarch64.eap` | `Micro_VMS_<version>_armv7hf.eap` |
+| 11.11–12.9 | `Micro_VMS_<version>_aarch64_os11.eap` | `Micro_VMS_<version>_armv7hf_os11.eap` |
 
-Beide Pakete gelten für AXIS OS 11.11 und neuer. Welche Architektur eine Kamera hat, steht
-in ihrem Datenblatt oder unter `param.cgi?action=list&group=Properties.System.Architecture`;
-ein falsches Paket lehnt der Installer ab.
+Welche Architektur eine Kamera hat, steht in ihrem Datenblatt oder unter
+`param.cgi?action=list&group=Properties.System.Architecture`; ein falsches Paket lehnt der
+Installer ab. `os11` ist ein Firmware-Ziel, keine Versionsstelle. Vor einem Firmware-Update
+auf AXIS OS 13 muss ein `_os11`-Paket durch das Paket ohne Zusatz ersetzt werden, sonst
+bricht das Firmware-Update ab. AXIS OS 13 installiert nur signierte Apps; ein unsigniertes
+Paket braucht dort den Entwicklermodus.
 
 ## Update
 
@@ -171,9 +174,11 @@ Voraussetzung: Docker.
 ./build.sh
 ```
 
-Ergebnis: `build/Micro_VMS_<version>_armv7hf.eap` und `build/Micro_VMS_<version>_aarch64.eap`,
-gebaut mit dem ACAP Native SDK 1.15 (AXIS OS 11.11 LTS) und damit für AXIS OS 11.11 und
-neuer. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_16_0_aarch64.eap`.
+Ergebnis je Architektur: `build/Micro_VMS_<version>_<arch>.eap` (Manifest-Schema 2.2.0, AXIS OS
+12.10+ einschließlich 13) und `build/Micro_VMS_<version>_<arch>_os11.eap` (Schema 1.7.0, AXIS OS
+11.11–12.9). Beide enthalten dasselbe Programm, kompiliert mit dem ACAP Native SDK 1.15; das
+Hauptpaket verpackt das SDK 12.11.1. Punkte der Version werden zu Unterstrichen, z. B.
+`Micro_VMS_0_16_0_aarch64.eap`.
 
 ### Tests
 
@@ -213,7 +218,9 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 
 ```
 microvms-acap/
-├── Dockerfile               # ACAP Native SDK 1.15, ein Paket je Architektur (AXIS OS 11.11+)
+├── Dockerfile               # SDK 1.15 kompiliert; Pakete für 12.10+ (Schema 2) und 11.11–12.9 (_os11)
+├── packaging/
+│   └── manifest-os11.py     # erzeugt das Schema-1.7-Manifest für _os11
 ├── build.sh
 ├── scripts/
 │   ├── release.sh           # Version setzen, committen, taggen, pushen
@@ -225,7 +232,7 @@ microvms-acap/
 │   ├── app.test.cjs         # Browser-Logik mit gemockter Kamera
 │   └── service/             # Host-Tests des Markierungsspeichers
 └── app/
-    ├── manifest.json        # schemaVersion 1.7.0, FastCGI-Einträge für die Markierungen
+    ├── manifest.json        # schemaVersion 2.2.0, FastCGI-Einträge für die Markierungen
     ├── Makefile             # baut den Kamera-Dienst (acap-build)
     ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher (C)
     ├── microvms-stats       # Auslastung für die Diagnose (vom Dienst gestartet)

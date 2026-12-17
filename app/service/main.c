@@ -37,6 +37,14 @@
 #define BODY_MAX 8192
 
 static store markers;
+static volatile sig_atomic_t stopping;
+
+/* SIGTERM from the app framework: finish the current request, then leave. */
+static void on_term(int sig) {
+    (void)sig;
+    stopping = 1;
+    FCGX_ShutdownPending();
+}
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -254,6 +262,11 @@ static void handle(FCGX_Request *req) {
 int main(void) {
     openlog("microvms", LOG_PID, LOG_USER);
     signal(SIGPIPE, SIG_IGN);
+    struct sigaction term;
+    memset(&term, 0, sizeof term);
+    term.sa_handler = on_term;   /* no SA_RESTART: accept() returns on SIGTERM */
+    sigaction(SIGTERM, &term, NULL);
+    sigaction(SIGINT, &term, NULL);
     syslog(LOG_INFO, "Micro VMS started, UI at /local/microvms/index.html");
 
     pthread_t stats;
@@ -277,9 +290,13 @@ int main(void) {
 
     FCGX_Request req;
     FCGX_InitRequest(&req, fd, 0);
-    while (FCGX_Accept_r(&req) == 0) {
+    while (!stopping && FCGX_Accept_r(&req) == 0) {
         handle(&req);
         FCGX_Finish_r(&req);
+    }
+    if (stopping) {
+        syslog(LOG_INFO, "Micro VMS stopped");
+        return 0;
     }
     syslog(LOG_ERR, "FastCGI accept failed, exiting");
     return 1;
