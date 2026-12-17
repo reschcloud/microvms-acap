@@ -1,19 +1,13 @@
 {
-    "schemaVersion": "2.2.0",
+    "schemaVersion": "1.7.0",
     "acapPackageConf": {
         "setup": {
             "appName": "microvms",
             "friendlyName": "Micro VMS",
-            "vendor": "axis@resch.cloud",
-            "vendorId": "1635079b5c",
+            "vendor": "reschcloud",
+            "embeddedSdkVersion": "3.0",
             "version": "0.15.1",
-            "compatibleOsVersions": [
-                {
-                    "max": "13"
-                }
-            ],
-            "runMode": "respawn",
-            "architecture": "all"
+            "runMode": "respawn"
         },
         "configuration": {
             "settingPage": "index.html",
@@ -21,6 +15,16 @@
                 {
                     "type": "directory",
                     "access": "viewer"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "bookmarks.cgi",
+                    "access": "viewer"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "bookmarks-edit.cgi",
+                    "access": "operator"
                 }
             ]
         }

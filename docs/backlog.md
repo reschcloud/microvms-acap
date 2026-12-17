@@ -171,8 +171,8 @@ bestätigte Sicherheitslücken.
   Laufzeitverzeichnis mit geeigneten Rechten verwenden, unerwartete Pfade
   ablehnen und nur nach erfolgreichem Schreiben atomar veröffentlichen.
   Ob andere lokale Prozesse den Pfad tatsächlich beeinflussen können, auf
-  AXIS OS prüfen. [Initialisierung](../app/microvms#L9-L15),
-  [Schreibpfad](../app/microvms#L74-L76)
+  AXIS OS prüfen. [Initialisierung](../app/microvms-stats#L8-L33),
+  [Schreibpfad](../app/microvms-stats#L90-L101)
 - [ ] **P3 (war P2) · ZIP-Passwort aus Export-URLs heraushalten.** VAPIX kennt vermutlich nur den Queryparameter; realistisch bleibt Doku plus Leeren des Felds. Der Queryparameter
   kann in Kamera- oder Proxy-Logs landen, auch über HTTPS. Prüfen, ob VAPIX das
   Passwort im POST-Body akzeptiert. Falls nicht, die Einschränkung dokumentieren,

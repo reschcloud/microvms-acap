@@ -51,6 +51,10 @@
     <symbol id="ic-chevron-left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-chevron-right" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-minus" viewBox="0 0 24 24"><path d="M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ic-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 4h11l-2.5 4L17 12H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="ic-flag-prev" viewBox="0 0 24 24"><path d="M12 19V6M12 6h8l-2 3 2 3h-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 8l-5 4 5 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="ic-flag-next" viewBox="0 0 24 24"><path d="M4 19V6M4 6h8l-2 3 2 3H4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M16 8l5 4-5 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15 15l5.5 5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
   </svg>
 
@@ -388,7 +392,21 @@
       <div id="manualSourceInfo" class="notice hidden" role="status"></div>
 
       <div class="controls">
-        <div class="controls-side"><span id="sharedClock" class="shared-clock" aria-live="off"></span></div>
+        <div class="controls-side">
+          <span id="sharedClock" class="shared-clock" aria-live="off"></span>
+          <div id="markerTools" class="marker-tools hidden" role="group">
+            <button id="btnMark" class="icon-button marker-mark" type="button" data-i18n-title="marker.set.title"><svg class="icon"><use href="#ic-flag"/></svg></button>
+            <button id="btnMarkPrev" class="icon-button" type="button" data-i18n-title="marker.prev.title"><svg class="icon"><use href="#ic-flag-prev"/></svg></button>
+            <button id="btnMarkNext" class="icon-button" type="button" data-i18n-title="marker.next.title"><svg class="icon"><use href="#ic-flag-next"/></svg></button>
+            <details id="markerSearch" class="marker-search">
+              <summary id="btnMarkSearch" class="icon-button" data-i18n-title="marker.search.title"><svg class="icon"><use href="#ic-search"/></svg></summary>
+              <div class="popover marker-search-body">
+                <input type="search" id="markerQuery" data-i18n-placeholder="marker.search.placeholder" autocomplete="off">
+                <div id="markerResults" class="marker-results"></div>
+              </div>
+            </details>
+          </div>
+        </div>
         <div class="transport">
           <div class="transport-half start">
           <button id="btnPrevClip" class="round clip-step" type="button" data-i18n-title="ctl.prevClip.title">
@@ -424,6 +442,16 @@
             <button id="btnArchive" type="button" aria-pressed="false" data-i18n="mode.archive">Archiv</button>
           </div>
         </div>
+      </div>
+
+      <div id="markerBar" class="marker-bar hidden">
+        <svg class="icon marker-bar-icon" aria-hidden="true"><use href="#ic-flag"/></svg>
+        <span id="markerTime" class="marker-time"></span>
+        <span id="markerBy" class="muted"></span>
+        <input type="text" id="markerText" class="grow" maxlength="250" autocomplete="off" data-i18n-placeholder="marker.text.placeholder">
+        <button id="btnMarkerSave" class="pill accent" type="button" data-i18n="marker.save">Speichern</button>
+        <button id="btnMarkerDelete" class="pill" type="button" data-i18n="marker.delete">Löschen</button>
+        <button id="btnMarkerClose" class="icon-button" type="button" data-i18n-title="close"><svg class="icon"><use href="#ic-close"/></svg></button>
       </div>
     </section>
 
@@ -518,6 +546,20 @@
           <button type="button" data-lang="de">Deutsch</button>
           <button type="button" data-lang="en">English</button>
         </div>
+      </section>
+      <section id="markerRecordSetting" class="setting hidden">
+        <div class="setting-title" data-i18n="marker.record.label">Aufnahme bei Live-Markierung</div>
+        <select id="markerRecord" data-i18n-title="marker.record.label">
+          <option value="0" data-i18n="marker.record.none">Keine</option>
+          <option value="1" data-i18n="marker.record.min1">1 Minute</option>
+          <option value="2" data-i18n="marker.record.min2">2 Minuten</option>
+          <option value="5" data-i18n="marker.record.min5">5 Minuten</option>
+          <option value="10" data-i18n="marker.record.min10">10 Minuten</option>
+          <option value="30" data-i18n="marker.record.min30">30 Minuten</option>
+          <option value="60" data-i18n="marker.record.min60">60 Minuten</option>
+        </select>
+        <p class="muted" data-i18n="marker.record.hint"></p>
+        <span id="markerRecordStatus" class="muted" role="status"></span>
       </section>
       <section class="setting">
         <div class="setting-title" data-i18n="settings.device">Gerät</div>
@@ -639,6 +681,7 @@
         <p><kbd>K</kbd> <kbd>Space</kbd> <span data-i18n="help.pause">Pause / Weiter</span></p>
         <p><kbd>←</kbd> <kbd>→</kbd> <span data-i18n="help.frame">Ein Bild zurück / vor (Archiv)</span></p>
         <p><kbd>J</kbd> <kbd>L</kbd> <span data-i18n="help.step30">30 s zurück / vor</span></p>
+        <p><kbd>B</kbd> <span data-i18n="help.marker">Markierung setzen</span></p>
       </section>
       <section>
         <div class="setting-title" data-i18n="help.view">Ansicht</div>
@@ -672,5 +715,6 @@
   <script src="mkvconcat.js"></script>
   <script src="app.js"></script>
   <script src="ptz.js"></script>
+  <script src="markers.js"></script>
 </body>
 </html>

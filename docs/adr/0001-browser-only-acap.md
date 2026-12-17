@@ -1,6 +1,6 @@
 # ADR 0001: Browser-only ACAP, Kamera als Backend
 
-**Status:** Bestehend
+**Status:** Bestehend; „kein eigener Dienst“ abgelöst durch ADR 0032
 
 ## Kontext
 

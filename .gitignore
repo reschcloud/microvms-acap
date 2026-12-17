@@ -12,3 +12,6 @@
 # Runtime data and backups – may contain personal data.
 data/
 backups/
+
+# Host test binary of the camera service.
+/tests/service/test_store

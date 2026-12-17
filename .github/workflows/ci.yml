@@ -19,7 +19,14 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/app.test.cjs
-      - run: sh -n build.sh && sh -n build-legacy.sh && sh -n app/microvms && sh -n scripts/release.sh && sh -n scripts/github-settings.sh
+      - run: sh -n build.sh && sh -n app/microvms-stats && sh -n scripts/release.sh && sh -n scripts/github-settings.sh
+
+  service:
+    name: Camera service (host tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C tests/service
 
   licensing:
     name: REUSE / licensing
@@ -35,7 +42,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: shellcheck
         run: |
-          files="$(git ls-files '*.sh') app/microvms"
+          files="$(git ls-files '*.sh') app/microvms-stats"
           shellcheck -s sh -S warning $files
 
   secrets:

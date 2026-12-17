@@ -37,6 +37,7 @@
   const STORE = 'minivms.';       // preserve preferences on the same camera origin
 
   const state = {
+    markers: [],                 // markers on the timeline (markers.js, ADR 0034)
     layout: 'auto',              // 'auto' | 1 | 2 | 4 | 6
     layoutSize: 1,               // resolved tile count
     resolutionLadder: [],        // camera resolutions for the automatic stream size
@@ -2241,6 +2242,7 @@
       exportEdge: cssVar('--export', '#ffd60a'),
       accent: cssVar('--accent', '#ffcc33'),
       live: cssVar('--live', '#e5484d'),
+      marker: cssVar('--marker', '#ec4899'),
       font: cssVar('--font', 'system-ui, sans-serif'),
       nightRgb: cssVar('--tl-night-rgb', '0, 0, 0'),
       nightAlpha: Number(cssVar('--tl-night-alpha', '0.35')) || 0,
@@ -2648,6 +2650,8 @@
       }
     });
 
+    drawMarkers(W, H, lanes);
+
     if (state.selStart != null && state.selEnd != null) {
       const x1 = xOf(Math.min(state.selStart, state.selEnd));
       const x2 = xOf(Math.max(state.selStart, state.selEnd));
@@ -2672,6 +2676,84 @@
       ctx.beginPath(); ctx.moveTo(xp - 6, top - 2); ctx.lineTo(xp + 6, top - 2); ctx.lineTo(xp, top + 5); ctx.fill();
     }
     updateJumpHints();
+  }
+
+  // ---- Markers (ADR 0034): drawn here, kept and edited by markers.js ----------
+
+  const MARKER_HIT_PX = 7;
+
+  /** Markers of the shown lanes; the slim live lane shows those of every visible channel. */
+  function shownMarkers(lanes = timelineLanes()) {
+    const channels = new Set(lanes.flatMap((lane) => (lane.channel == null ? (lane.sources || []).map((l) => l.channel) : [lane.channel])));
+    return state.markers.filter((m) => channels.has(m.channel) || m.draft);
+  }
+
+  /** A flag in the ruler and a thin line through the marker's lane. */
+  function drawMarkers(W, H, lanes) {
+    const laneH = laneHeight();
+    for (const m of shownMarkers(lanes)) {
+      const x = Math.round(xOf(m.time)) + 0.5;
+      if (x < -MARKER_HIT_PX || x > W + MARKER_HIT_PX) continue;
+      const index = lanes.findIndex((lane) => lane.channel === m.channel);
+      const lane = index >= 0 ? laneGeometry(index) : { y: LANE_TOP, height: H - LANE_TOP };
+      ctx.strokeStyle = COLORS.marker;
+      ctx.fillStyle = COLORS.marker;
+      ctx.lineWidth = m.selected ? 2 : 1;
+      ctx.beginPath(); ctx.moveTo(x, LANE_TOP - 10); ctx.lineTo(x, lane.y + (index >= 0 ? laneH : lane.height)); ctx.stroke();
+      // Flag: filled when saved, outlined for an unsaved draft.
+      ctx.beginPath();
+      ctx.moveTo(x, LANE_TOP - 18); ctx.lineTo(x + 8, LANE_TOP - 14); ctx.lineTo(x, LANE_TOP - 10); ctx.closePath();
+      if (m.draft) ctx.stroke(); else ctx.fill();
+    }
+    ctx.lineWidth = 1;
+  }
+
+  /** The marker nearest to x within reach, if any. */
+  function markerAt(x) {
+    let best = null;
+    for (const m of shownMarkers()) {
+      const d = Math.abs(xOf(m.time) - x);
+      if (d <= MARKER_HIT_PX && (!best || d < best.d)) best = { m, d };
+    }
+    return best?.m || null;
+  }
+
+  function setMarkers(list) {
+    state.markers = Array.isArray(list) ? list : [];
+    draw();
+  }
+
+  /**
+   * Time of the picture the active tile shows. Live, this is the stream's own
+   * clock (RTP/NTP) plus the media time, so a marker lands on the frame the user
+   * saw and not on "now" (ADR 0002); without a plausible stream clock it is now.
+   */
+  function displayedTime(tile = activeTile()) {
+    if (tile.mode !== 'live') return Math.round(currentWall(tile));
+    const now = nowCamera();
+    if (tile.syncWall != null) {
+      const shown = tile.syncWall + (tile.video.currentTime || 0) * 1000;
+      if (shown <= now + 2000 && shown >= now - 15000) return Math.round(Math.min(shown, now));
+    }
+    return Math.round(now);
+  }
+
+  /**
+   * Oldest recording start per channel, for the marker retention (ADR 0034).
+   * Empty unless the camera reports every disk as ok or absent and one as ok.
+   */
+  async function oldestRecordings() {
+    const out = new Map();
+    if (!access.archive || state.storageState !== 'ready' || !state.disks?.length) return out;
+    if (!state.disks.every((d) => d.status === 'ok' || d.status === 'disconnected')) return out;
+    if (!state.disks.some((d) => d.status === 'ok')) return out;
+    const p = new URLSearchParams({ recordingid: 'all', sortorder: 'ascending', maxnumberofresults: '100' });
+    const rows = parseRecordings(await fetchXml(`/axis-cgi/record/list.cgi?${p}`));
+    for (const { camera } of state.channels) {
+      const { recs } = selectChannel(rows, camera);
+      if (recs.length) out.set(camera, Math.min(...recs.map((r) => r.start)));
+    }
+    return out;
   }
 
   function setView(start, end, { fetch = true } = {}) {
@@ -2889,7 +2971,10 @@
     if (!drag) canvas.style.cursor = FRAME_CURSORS[grabAt(ev.offsetX)] || (timelineCompact() ? 'pointer' : 'grab');
     const tip = $('tlTooltip');
     const at = tOf(ev.offsetX);
-    tip.textContent = `${fmtDateTime(at)} ${fmtOffset(at)}`;
+    const marker = ev.offsetY < LANE_TOP ? markerAt(ev.offsetX) : null;
+    tip.textContent = marker
+      ? `${fmtDateTime(marker.time)}${marker.text ? ` · ${marker.text}` : ''}`
+      : `${fmtDateTime(at)} ${fmtOffset(at)}`;
     tip.style.left = `${ev.offsetX}px`;
     tip.classList.remove('hidden');
     if (drag?.id !== ev.pointerId) return;
@@ -2925,6 +3010,11 @@
       return;
     }
     if (d.moved) return;
+    const marker = ev.offsetY < LANE_TOP && d.mode !== 'select' ? markerAt(ev.offsetX) : null;
+    if (marker) {
+      document.dispatchEvent(new CustomEvent('microvms:marker-open', { detail: { id: marker.id } }));
+      return;
+    }
     const time = Math.round(tOf(ev.offsetX));
     const hit = timelineRecordingAt(ev.offsetX, ev.offsetY, time);
     if (hit?.rec) {
@@ -4218,6 +4308,7 @@
     if (key === 'l' || key === 'L') return 'forward30';
     if (key === 'ArrowLeft') return 'frameBack';
     if (key === 'ArrowRight') return 'frameForward';
+    if (key === 'b' || key === 'B') return 'marker';
     if (key === '+' || key === '=') return 'zoomIn';
     if (key === '-') return 'zoomOut';
     if (/^[1246]$/.test(key)) return `layout:${key}`;
@@ -4269,6 +4360,12 @@
         break;
       case 'forward30':
         if (canPlay) { flashControl('btnFwd'); skipForwardAll(SKIP); }
+        break;
+      case 'marker':
+        if (!$('btnMark')?.disabled) {
+          flashControl('btnMark');
+          document.dispatchEvent(new CustomEvent('microvms:marker-key'));
+        }
         break;
       case 'zoomIn': zoom(0.8, currentWall()); break;
       case 'zoomOut': zoom(1.25, currentWall()); break;
@@ -4483,9 +4580,25 @@
   for (const tile of state.tiles) wireTile(tile);
   updateAllTileUi();
 
-  // Interface for add-on modules (ptz.js)
+  // Interface for add-on modules (ptz.js, markers.js)
   window.MicroVms = {
     toast,
+    t,
+    fmtDateTime,
+    nowCamera,
+    channelName: (channel) => channelName(channel),
+    channels: () => state.channels.map((c) => c.camera),
+    visibleChannels: () => timelineChannels(),
+    displayedTime: () => displayedTime(),
+    /** Plays every visible tile from this time (live again when it is now). */
+    playAt: (time) => playAtAll(time),
+    setMarkers,
+    oldestRecordings,
+    archive: () => access.archive && !noArchiveStorage(),
+    /** The active tile shows the live picture (not paused, playing back or seeking). */
+    live: () => activeTile().mode === 'live' && activeTile().pendingSeek == null,
+    /** Disk for recordings started by the app: the SD card, else the first usable disk. */
+    recordingDisk: () => mainDisk()?.id || null,
     mode: () => announcedMode,
     channel: () => (state.active == null ? null : activeTile().channel),
     selected: () => state.active != null,

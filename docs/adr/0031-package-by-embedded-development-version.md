@@ -1,6 +1,6 @@
 # 0031 – Package by embedded development version, not by AXIS OS number
 
-- Status: accepted
+- Status: superseded by 0033
 - Date: 2026-12-14
 
 ## Context

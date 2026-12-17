@@ -27,6 +27,7 @@
   --live: #e82127;
   --triggered: #ff8a00;        /* orange: events, clearly apart from the yellow export frame */
   --export: #ffd60a;
+  --marker: #f0509a;           /* markers: apart from events, export and live */
   --on-export: #171a20;
   --scheduled: #8f7cf0;
   --other: #8e8e93;
@@ -82,6 +83,7 @@
   --accent-hover: #3259c4;
   --accent-strong: #3e6ae1;
   --triggered: #d66a00;         /* 3.2:1 on the light timeline */
+  --marker: #c8266f;
   --continuous: #3e6ae1;
   --sel: rgba(62, 106, 225, .16);
   --export-sel: rgba(255, 204, 0, .28);
@@ -1086,3 +1088,42 @@ body.theater #manualSourceInfo { display: none !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* ---------------------------------------------------------------- Markers (ADR 0034) */
+
+.marker-tools { display: flex; align-items: center; gap: 2px; }
+.marker-tools .icon-button .icon { width: 22px; height: 22px; }
+.marker-mark { color: var(--marker); }
+.marker-search { position: relative; }
+.marker-search summary { display: inline-flex; align-items: center; justify-content: center; border-radius: var(--radius-s); }
+.marker-search[open] summary { background: var(--surface-3); }
+/* Opens upward from the left side of the transport. */
+.marker-search-body { left: 0; right: auto; width: min(420px, calc(100vw - 32px)); }
+.marker-results { display: flex; flex-direction: column; gap: 4px; }
+.marker-result {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  height: auto;
+  padding: 8px 10px;
+  text-align: left;
+  background: transparent;
+}
+.marker-result:hover { background: var(--surface-2); }
+.marker-result span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marker-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: var(--gap);
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-s);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 2px var(--marker);
+  flex: none;
+}
+.marker-bar-icon { width: 20px; height: 20px; color: var(--marker); }
+.marker-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.marker-bar input { min-width: 160px; }
+.marker-bar input { background: var(--surface); }

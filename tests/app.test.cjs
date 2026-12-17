@@ -2856,3 +2856,202 @@ test('a login through a protected usergroup.cgi counts', async () => {
   await app.login();
   assert.equal(app.reloads.length, 1);
 });
+
+// --- Markers (markers.js, ADR 0034/0035) -------------------------------------
+
+/** Runs markers.js with a tiny DOM, a stubbed MicroVms bridge and a mocked camera. */
+async function markerPage({ service = true, groups = 'operator viewer', live = true, list = [], displayed = fixtureTime, oldest = new Map() } = {}) {
+  const nodes = new Map(), requests = [], toasts = [], shown = [], played = [];
+  const element = (id) => {
+    if (!nodes.has(id)) {
+      const classes = new Set(id === 'markerTools' || id === 'markerBar' ? ['hidden'] : []);
+      const children = [];
+      nodes.set(id, {
+        id, value: '', textContent: '', disabled: false, open: false, readOnly: false, events: {}, children,
+        classList: {
+          add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
+          toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)),
+        },
+        addEventListener(type, fn) { this.events[type] = fn; },
+        appendChild: (n) => children.push(n), replaceChildren: () => { children.length = 0; },
+        focus() {},
+      });
+    }
+    return nodes.get(id);
+  };
+  const docEvents = {};
+  let stored = list.map((m) => ({ ...m }));
+  const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
+  const context = {
+    URLSearchParams, Date, Promise, Map, Set, Array, Number, String, Math, JSON, Error,
+    setTimeout() {}, setInterval() {},
+    confirm: () => true,
+    I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : '') },
+    document: {
+      visibilityState: 'visible',
+      getElementById: element,
+      createElement: () => element(Symbol('el')),
+      addEventListener(type, fn) { (docEvents[type] ||= []).push(fn); },
+    },
+    addEventListener() {},
+    fetch: async (href, init = {}) => {
+      const url = new URL(href, 'https://camera.invalid/local/microvms/');
+      const body = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : null;
+      requests.push({ path: url.pathname, query: url.search, body, headers: init.headers || {} });
+      if (url.pathname.endsWith('/usergroup.cgi')) return { ok: true, text: async () => `someone\n${groups}\n` };
+      if (url.pathname.endsWith('/bookmarks.cgi') && !service) return json({ error: 'path' }, 404);
+      if (url.pathname.endsWith('/bookmarks.cgi')) return json({ version: 1, bookmarks: stored.map((m) => ({ ...m })) });
+      if (url.pathname.endsWith('/bookmarks-edit.cgi')) {
+        if (body.op === 'create') {
+          const bookmark = { id: `id${stored.length + 1}`, channel: Number(body.channel), time: Number(body.time), text: body.text, createdBy: 'someone' };
+          stored.push(bookmark);
+          return json({ bookmark });
+        }
+        if (body.op === 'update') {
+          const m = stored.find((x) => x.id === body.id);
+          m.text = body.text;
+          return json({ bookmark: { ...m } });
+        }
+        if (body.op === 'delete') { stored = stored.filter((x) => x.id !== body.id); return json({ ok: true }); }
+        if (body.op === 'prune') {
+          const before = stored.length;
+          stored = stored.filter((x) => !(x.channel === Number(body.channel) && x.time < Number(body.before)));
+          return json({ removed: before - stored.length });
+        }
+      }
+      return { ok: true, text: async () => '' };
+    },
+  };
+  context.window = context;
+  context.MicroVms = {
+    toast: (msg, isError) => toasts.push({ msg, isError }),
+    access: async () => 'user', credentials: () => 'same-origin',
+    channel: () => 1, visibleChannels: () => [1], channels: () => [1, 2],
+    channelName: (n) => `K${n}`, fmtDateTime: (ms) => new Date(ms).toISOString(),
+    displayedTime: () => displayed, live: () => live, archive: () => true,
+    setMarkers: (l) => shown.push(l), playAt: (time) => played.push(time),
+    oldestRecordings: async () => oldest,
+  };
+  vm.runInNewContext(readFileSync(require.resolve('../app/html/markers.js'), 'utf8'), context);
+  for (let i = 0; i < 4; i++) await tick();
+  return {
+    api: context.MicroVmsMarkers, element, requests, toasts, shown, played,
+    stored: () => stored,
+    emit: async (type, detail) => { for (const fn of docEvents[type] || []) await fn({ detail }); await tick(); },
+    setDisplayed: (t) => { displayed = t; }, setLive: (on) => { live = on; },
+  };
+}
+
+test('b is the marker key and markers draw as flags in the ruler', async () => {
+  const app = await browser();
+  assert.equal(app.resolveShortcut({ key: 'b' }, {}), 'marker');
+  assert.equal(app.resolveShortcut({ key: 'B' }, {}), 'marker');
+  assert.equal(app.resolveShortcut({ key: 'b' }, { typing: true }), null);
+  assert.equal(app.resolveShortcut({ key: 'b', ctrlKey: true }, {}), null);
+  app.setView(fixtureTime, fixtureTime + 60000, { fetch: false });
+  app.win.MicroVms.setMarkers([{ id: 'a', channel: 1, time: fixtureTime + 30000, text: 'Tor' }]);
+  assert.equal(app.state.markers.length, 1);
+  // A click on the flag opens the marker instead of seeking.
+  let opened = null;
+  app.win.document.dispatchEvent = (ev) => { if (ev?.detail?.id) opened = ev.detail.id; };
+  app.win.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+  const canvas = app.element('timeline');
+  const x = 400;   // 800 px wide view, the marker in the middle
+  canvas.events.pointerdown({ isPrimary: true, button: 0, pointerId: 1, offsetX: x, offsetY: 10 });
+  canvas.events.pointerup({ isPrimary: true, button: 0, pointerId: 1, offsetX: x, offsetY: 10 });
+  assert.equal(opened, 'a');
+});
+
+test('the shown picture, not now, is the time of a live marker', async () => {
+  const app = await browser();
+  const tile = app.activeTile();
+  tile.mode = 'live';
+  const now = Date.now();
+  tile.syncWall = now - 3000;
+  tile.video.currentTime = 1;
+  assert.ok(Math.abs(app.win.MicroVms.displayedTime() - (now - 2000)) < 200);
+  tile.syncWall = now - 60 * 60 * 1000;   // implausible stream clock: fall back to now
+  assert.ok(Math.abs(app.win.MicroVms.displayedTime() - now) < 200);
+});
+
+test('a live marker pulses the recording input and is written at once', async () => {
+  const page = await markerPage();
+  assert.equal(page.element('markerTools').classList.contains('hidden'), false);
+  assert.equal(page.element('btnMark').disabled, false);
+  page.requests.length = 0;
+  await page.api.mark();
+  await tick();
+  const paths = page.requests.map((r) => `${r.path}${r.query}`);
+  // The recording is triggered first: activate, then deactivate (a pulse).
+  assert.equal(paths[0], '/axis-cgi/virtualinput/activate.cgi?schemaversion=1&port=32');
+  assert.ok(paths.indexOf('/axis-cgi/virtualinput/deactivate.cgi?schemaversion=1&port=32') > 0);
+  const create = page.requests.find((r) => r.body?.op === 'create');
+  assert.deepEqual({ ...create.body }, { op: 'create', channel: '1', time: String(fixtureTime), text: '' });
+  assert.equal(create.headers['X-Requested-With'], 'microvms', 'CSRF header');
+  // The bar opens on the new marker; its text is saved as an update.
+  assert.equal(page.element('markerBar').classList.contains('hidden'), false);
+  page.element('markerText').value = 'Tor offen';
+  await page.api.save();
+  assert.equal(page.stored()[0].text, 'Tor offen');
+  assert.equal(page.element('markerBar').classList.contains('hidden'), true);
+});
+
+test('an archive marker is a draft until it is saved', async () => {
+  const page = await markerPage({ live: false });
+  page.requests.length = 0;
+  await page.api.mark();
+  assert.equal(page.requests.length, 0, 'nothing written, no recording');
+  assert.equal(page.element('btnMarkerDelete').textContent, 'marker.discard');
+  const drawn = page.shown.at(-1);
+  assert.equal(drawn.at(-1).draft, true);
+  assert.equal(drawn.at(-1).time, fixtureTime);
+  // The playhead moves on; the draft keeps its time.
+  page.setDisplayed(fixtureTime + 90000);
+  page.element('markerText').value = 'Ereignis';
+  await page.api.save();
+  assert.deepEqual(page.stored().map((m) => [m.time, m.text]), [[fixtureTime, 'Ereignis']]);
+});
+
+test('viewers see markers but cannot set them', async () => {
+  const page = await markerPage({ groups: 'viewer', list: [{ id: 'x', channel: 1, time: fixtureTime, text: 'a' }] });
+  assert.equal(page.element('btnMark').disabled, true);
+  page.requests.length = 0;
+  await page.api.mark();
+  assert.equal(page.requests.length, 0);
+});
+
+test('previous and next jump between markers of the visible channels', async () => {
+  const list = [
+    { id: 'a', channel: 1, time: fixtureTime - 60000, text: '' },
+    { id: 'b', channel: 2, time: fixtureTime - 30000, text: '' },     // not visible
+    { id: 'c', channel: 1, time: fixtureTime + 60000, text: '' },
+  ];
+  const page = await markerPage({ list });
+  page.api.step(-1);
+  page.api.step(1);
+  assert.deepEqual(page.played, [fixtureTime - 60000, fixtureTime + 60000]);
+});
+
+test('markers older than the oldest recording of their channel are pruned', async () => {
+  const list = [
+    { id: 'old', channel: 1, time: fixtureTime - 1000, text: '' },
+    { id: 'new', channel: 1, time: fixtureTime + 1000, text: '' },
+    { id: 'other', channel: 2, time: fixtureTime - 1000, text: '' },   // channel 2 has no recordings
+  ];
+  const page = await markerPage({ list, oldest: new Map([[1, fixtureTime]]) });
+  await page.api.prune();
+  assert.deepEqual(page.stored().map((m) => m.id), ['new', 'other']);
+  const prunes = page.requests.filter((r) => r.body?.op === 'prune');
+  assert.deepEqual(prunes.map((r) => ({ ...r.body })), [{ op: 'prune', channel: '1', before: String(fixtureTime) }]);
+
+  // A viewer never prunes.
+  const viewer = await markerPage({ groups: 'viewer', list, oldest: new Map([[1, fixtureTime]]) });
+  await viewer.api.prune();
+  assert.equal(viewer.stored().length, 3);
+});
+
+test('the marker UI stays hidden without the camera service', async () => {
+  const page = await markerPage({ service: false });
+  assert.equal(page.element('markerTools').classList.contains('hidden'), true);
+  assert.equal(page.api.markers.available, false);
+});

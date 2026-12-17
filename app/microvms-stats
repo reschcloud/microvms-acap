@@ -1,10 +1,9 @@
 #!/bin/sh
 # SPDX-FileCopyrightText: 2026 Michael Resch
 # SPDX-License-Identifier: EUPL-1.2
-# Micro VMS – die eigentliche Logik läuft komplett im Browser (html/).
-# Dieser Prozess hält die App im Status "Running", damit die Kamera-Oberfläche
-# den "Öffnen"-Button anzeigt, und veröffentlicht alle 3 s die Auslastung der
-# Kamera für die Diagnose-Ansicht: CPU, Speicher, Load, Temperatur und
+# Micro VMS – Auslastung für die Diagnose-Ansicht. Der Kamera-Dienst
+# (service/main.c, ADR 0032) startet und überwacht dieses Skript. Es
+# veröffentlicht alle 3 s die Auslastung der Kamera: CPU, Speicher, Load, Temperatur und
 # Netzwerkzähler aus /proc und /sys. Die Datei liegt im RAM (/tmp), damit der
 # Flash-Speicher nicht beschrieben wird; html/stats.json verweist darauf.
 STATS_DIR=/tmp/microvms
@@ -12,7 +11,6 @@ STATS="$STATS_DIR/stats.json"
 INTERVAL=3
 
 log() { logger -t "microvms[$$]" -p "$1" "$2" 2>/dev/null; }
-log INFO "Micro VMS gestartet, UI unter /local/microvms/index.html"
 
 # "test -O" (gehört mir) kennt nicht jede Shell; ohne Unterstützung gilt der Test als bestanden.
 owned() {

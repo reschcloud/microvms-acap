@@ -6,7 +6,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](0001-browser-only-acap.md) | Browser-only ACAP, camera as backend | accepted |
+| [0001](0001-browser-only-acap.md) | Browser-only ACAP, camera as backend | accepted, "no own service" superseded by 0032 |
 | [0002](0002-wiedergabe-nach-absoluter-zeit.md) | Playback by absolute time | accepted |
 | [0003](0003-export-ohne-transcoding.md) | Export without transcoding, with single-file fallback | accepted, parts superseded by 0018 |
 | [0004](0004-letzte-wiedergabeaktion-gewinnt.md) | The last playback action wins | accepted |
@@ -16,7 +16,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0008](0008-audio-und-export.md) | Per-tile audio and audio filtering in export | accepted, parts superseded by 0018 |
 | [0009](0009-shared-timeline-and-export.md) | One synchronized timeline and selection-driven export | accepted |
 | [0010](0010-single-tools-sidebar-and-desktop-keyboard.md) | One tools sidebar, calm tiles, desktop-first keyboard use | accepted, parts superseded by 0013/0016 |
-| [0011](0011-audio-and-recording-ownership.md) | Per-tile audio with mute fallback; recordings owned by AXIS OS | accepted, refined by 0013 |
+| [0011](0011-audio-and-recording-ownership.md) | Per-tile audio with mute fallback; recordings owned by AXIS OS | accepted, refined by 0013, recording part superseded by 0035 |
 | [0012](0012-explicit-no-footage-state.md) | Explicit no-footage state for held tiles | accepted |
 | [0013](0013-calm-dashboard-ui-light-mode-and-shared-time.md) | Calm dashboard UI, light mode, kept shared time | accepted, parts superseded by 0018/0026 |
 | [0014](0014-g711-audio-via-web-audio.md) | G.711 audio through Web Audio | implemented, camera test pending |
@@ -24,7 +24,7 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0016](0016-keyboard-and-joystick-control.md) | Global shortcuts, contextual PTZ keys and joystick control | accepted, PTZ keys superseded by 0029 |
 | [0017](0017-update-hint-without-a-server.md) | Update hint without a server | accepted |
 | [0018](0018-export-immer-zusammengefuegt.md) | Export always joined, selection without a jump | accepted |
-| [0019](0019-legacy-builds.md) | Legacy package builds for older AXIS OS | accepted |
+| [0019](0019-legacy-builds.md) | Legacy package builds for older AXIS OS | superseded by 0033 |
 | [0020](0020-follow-the-reschcloud-standard.md) | Follow the reschcloud project standard 1.0, with deviations | accepted |
 | [0021](0021-license-eupl-1-2.md) | License under EUPL-1.2 | accepted |
 | [0022](0022-install-and-update.md) | Install and update the `.eap` through Axis Apps | accepted |
@@ -36,4 +36,8 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0028](0028-count-camera-downloads.md) | Count camera downloads in the traffic figure | accepted |
 | [0029](0029-explicit-ptz-session.md) | An explicit PTZ session per tile | accepted |
 | [0030](0030-archive-follows-storage.md) | The archive follows the storage, not the recording list | accepted |
-| [0031](0031-package-by-embedded-development-version.md) | Package by embedded development version, not by AXIS OS number | accepted |
+| [0031](0031-package-by-embedded-development-version.md) | Package by embedded development version, not by AXIS OS number | superseded by 0033 |
+| [0032](0032-camera-service-and-app-owned-state.md) | A camera service for app-owned state | accepted |
+| [0033](0033-minimum-axis-os-11-11-and-package-per-architecture.md) | AXIS OS 11.11 minimum, one package per architecture | accepted |
+| [0034](0034-markers-on-the-camera.md) | Markers: points in time stored on the camera | accepted |
+| [0035](0035-record-on-a-live-marker-via-action-rule.md) | Record on a live marker through an action rule | accepted |

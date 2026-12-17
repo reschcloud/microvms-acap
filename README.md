@@ -1,6 +1,6 @@
 # Micro VMS (`microvms-acap`) – ACAP für Axis-Kameras
 
-Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Timeline, Export und PTZ, ohne eigenen Server und ohne Zusatzsoftware. Kein offizielles Produkt von Axis Communications.
+Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Timeline, Export, PTZ und Markierungen, ohne eigenen Server und ohne Zusatzsoftware. Kein offizielles Produkt von Axis Communications.
 
 ![Live-Ansicht im 2er-Raster mit Bedienleiste und Timeline](docs/screenshots/live-2er-raster.png)
 
@@ -11,29 +11,22 @@ Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Ti
 
 ## Schnellstart
 
-Voraussetzung: eine Axis-Kamera mit AXIS OS 12.11 oder neuer (ältere Firmware: Legacy-Paket)
-und für Aufzeichnungen eine eingerichtete SD-Karte oder NAS-Freigabe.
+Voraussetzung: eine Axis-Kamera mit AXIS OS 11.11 oder neuer und für Aufzeichnungen eine
+eingerichtete SD-Karte oder NAS-Freigabe. Für AXIS OS 9.70–11.10 bleibt Version 0.15.x.
 
 1. Das passende `.eap` von der [Release-Seite](https://github.com/reschcloud/microvms-acap/releases) herunterladen.
 2. Kamera-Weboberfläche → **Apps** → **Add app** → `.eap` hochladen
    (bei signierten Firmwares ggf. vorher *Allow unsigned apps* aktivieren).
 3. App starten → **Open**, bzw. direkt `http(s)://<kamera>/local/microvms/index.html` öffnen.
 
-| AXIS OS | Paket |
+| Kamera | Paket |
 | --- | --- |
-| 12.11 und neuer | `Micro_VMS_<version>_all.eap` |
-| 11.11–12.10 | `Micro_VMS_<version>_armv7hf_os11.eap` bzw. `..._aarch64_os11.eap` |
-| 9.70–11.10 | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
-| 8.x und älter (experimentell) | `Micro_VMS_<version>_armv7hf_os9.eap` bzw. `..._aarch64_os9.eap` |
+| 64-Bit (aarch64, z. B. ARTPEC-8/-9, CV25) | `Micro_VMS_<version>_aarch64.eap` |
+| 32-Bit (armv7hf, z. B. ARTPEC-6/-7) | `Micro_VMS_<version>_armv7hf.eap` |
 
-`armv7hf` ist die ältere 32-Bit-Architektur, `aarch64` die 64-Bit-Architektur.
-`os9`/`os11` bezeichnen die Ziel-Firmware-Generation, nicht die App-Version. Alle Pakete enthalten
-dieselbe App-Version. Bei Unsicherheit die Kamera-Datenblätter oder die vorhandene Firmware
-prüfen. Entscheidend ist die *Embedded-Development-Version* der Kamera: AXIS OS 9.70–11.10
-meldet 2.x und braucht `_os9`, AXIS OS 11.11–12.10 meldet 3.0 und braucht `_os11`. Eine
-zu hoch angesetzte Version lehnt der Installer mit „require at least version …“ ab. Die
-9.x-/10.x-/11.x-Pakete sind noch nicht auf echter Hardware getestet; besonders Export und
-Diagnose können dort eingeschränkt sein.
+Beide Pakete gelten für AXIS OS 11.11 und neuer. Welche Architektur eine Kamera hat, steht
+in ihrem Datenblatt oder unter `param.cgi?action=list&group=Properties.System.Architecture`;
+ein falsches Paket lehnt der Installer ab.
 
 ## Update
 
@@ -55,6 +48,7 @@ Zurück auf eine ältere Version: das vorherige `.eap` genauso hochladen.
 - **Kacheln**: Jede Kachel übernimmt das Seitenverhältnis ihres Streams. Unter dem Bild steht mittig ein Reiter: links der Kanalname mit Statuspunkt (grün live, rot live mit laufender Aufnahme, blau Archiv, gelb verbindet), rechts Schnappschuss, Ton, PTZ (gelb = PTZ aktiviert) und das Kachelmenü „···“ (Kanal, Stream, Auflösung). Ton- und PTZ-Knopf erscheinen nur, wo die Kamera Ton bzw. PTZ bietet. Leere Kacheln bieten „Kanal wählen“. Doppelklick vergrößert eine Kachel auf das ganze Raster und zurück, ohne den Stream neu zu laden.
 - **Mehrere Kanäle** (Multisensor-Kameras, Encoder, View Areas): Kanäle aus `Properties.Image.NbrOfViews`, Namen aus `Image.I#.Name`, deaktivierte Kanäle sind nicht wählbar. Bei mehr als sechs Kanälen liegen die ersten sechs auf den Kacheln, der Rest ist über das Kachelmenü erreichbar.
 - **Automatische Bildgröße**: Steht der Stream auf „Automatisch“, fragt die App live die kleinste Kamera-Auflösung an, die die Kachel scharf füllt (in Gerätepixeln, `resolution=BxH`, in der Kamera wird nichts gespeichert). Ändert sich die Kachelgröße, wechselt die Stufe nach 2 s. Ohne Auflösungsliste gilt: bis zwei Streams das größte, ab drei das kleinste Profil. Ein im Kachelmenü gewähltes Profil (`streamprofile.cgi`, H.264 erzwungen) oder eine feste Auflösung hat Vorrang; gibt es nur die Automatik, ist die Stream-Auswahl ausgegraut.
+- **Markierungen**: Die Fahne links in der Bedienleiste oder `B` markiert einen Zeitpunkt auf dem Kanal der aktiven Kachel. Im Livebild entsteht die Markierung sofort, auf dem gezeigten Bild (nicht „jetzt“); darunter lässt sich eine Notiz eintragen. Hat ein Administrator in den Einstellungen „Aufnahme bei Live-Markierung“ gewählt, nimmt die Kamera den Kanal dann für die gewählte Dauer auf, mit 10 s Vorlauf. Im Archiv entsteht zuerst ein Entwurf am Abspielkopf; der Abspielkopf bleibt frei, erst **Speichern** schreibt die Markierung. Markierungen stehen als Fahnen in der Timeline (Klick öffnet sie), die Pfeil-Fahnen springen zur vorherigen bzw. nächsten, die Lupe sucht nach Text, Datum oder Kanal. Markierungen liegen in der Kamera und sind für alle Benutzer gleich; setzen und ändern dürfen Bediener und Administratoren, Betrachter sehen sie nur. Ist eine Markierung älter als die älteste Aufnahme ihres Kanals, wird sie entfernt. Auf dem Handy sind die Markierungs-Knöpfe noch ausgeblendet.
 - **Timeline** der Edge-Storage-Aufzeichnungen (SD-Karte / NAS) mit einer Spur pro sichtbarem Kanal: Blau sind Aufzeichnungen, Gelb Ereignisse, eine graue Leiste mehrdeutige Aufnahmen ohne Kanalzuordnung. Die Enden der Aufzeichnungen sind Halbkreise, deren Mittelpunkt die gemeldete Start- bzw. Endzeit ist: Die Grenzen sind wegen Keyframes und Zipstream unscharf. Die Zukunft ist schraffiert, der Hintergrund zeigt Tag und Nacht.
   - Klick springt alle Kacheln an diese Zeit (Start am Keyframe davor); Klick auf ein gelbes Ereignis öffnet genau diesen Clip. Ziehen verschiebt, Mausrad und −/+ zoomen, Datumsfeld und die Pfeilknöpfe daneben wechseln den Tag, „Heute“ springt zurück.
   - Läuft der Abspielkopf an den rechten Rand, rückt die Timeline von selbst nach (Zoom bleibt). Liegt er außerhalb des gezeigten Zeitraums (z. B. nach dem Wechsel auf einen anderen Tag), weisen animierte rote Pfeile am linken bzw. rechten Rand die Richtung; ein Klick springt auf den Tag des Abspielkopfs.
@@ -85,6 +79,7 @@ Zurück auf eine ältere Version: das vorherige `.eap` genauso hochladen.
 | `Space` / `K` | Pause / Weiter |
 | `←` / `→` | ein Bild zurück / vor (Archiv) |
 | `J` / `L` | 30 s zurück / vor |
+| `B` | Markierung setzen (live sofort, im Archiv als Entwurf) |
 | `1` `2` `4` `6` | Raster |
 | `+` / `-` | Timeline zoomen |
 | `Esc` | PTZ einklappen; sonst Hilfe, Auswahl, Vollbild schließen bzw. Kachel abwählen |
@@ -96,7 +91,7 @@ Zurück auf eine ältere Version: das vorherige `.eap` genauso hochladen.
 
 In Eingabefeldern sind die Kürzel aus. Tooltips nennen, was ein Klick bewirkt (z. B. „Ton einschalten“); die Kürzel stehen in der Hilfe. Wiedergabe-Kürzel lassen ihre Schaltfläche kurz aufleuchten. Die PTZ-Tasten und der Joystick greifen nur, wenn PTZ auf einer Kachel aktiviert ist (gelber Knopf); ohne Sitzung bleiben sie stumm.
 
-Kein eigener Server-Prozess: Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die Anmeldung an der Kamera wird mitverwendet).
+Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die Anmeldung an der Kamera wird mitverwendet). Nur die Markierungen speichert ein kleiner Dienst der App in der Kamera.
 
 | Funktion | API |
 |---|---|
@@ -110,19 +105,25 @@ Kein eigener Server-Prozess: Die Oberfläche spricht direkt die VAPIX-APIs der K
 | Uhrzeit | `/axis-cgi/time.cgi`, sonst HTTP-`Date` |
 | PTZ | `/axis-cgi/com/ptz.cgi`, Rechte: `/axis-cgi/usergroup.cgi`, `param.cgi?…Properties.PTZ.PTZ` |
 | Netzstatus | `ping.txt` (statisch, HTTP-Rundlauf), `pipeline.bitrate` der media-stream-library |
+| Markierungen | `/local/microvms/bookmarks.cgi` (lesen, Betrachter), `bookmarks-edit.cgi` (ändern, Bediener) |
+| Aufnahme bei Markierung | `/vapix/services` (Aktionsregeln, Administrator), `/axis-cgi/virtualinput/activate.cgi` |
 
 Das Streaming nutzt Axis' MIT-lizenzierte [media-stream-library-js](https://github.com/AxisCommunications/media-stream-library-js) (v13.3.3, im Paket enthalten unter `html/vendor/`).
 
 ## Konfiguration
 
-Die App hat keine eigene Konfigurationsdatei und keinen eigenen Server-Prozess; sie nutzt
-die Einstellungen der Kamera.
+Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Kamera.
 
 - **Aufzeichnungen:** SD-Karte/NAS in AXIS OS einrichten und eine Aufzeichnung
   konfigurieren (Kamera → *Aufzeichnungen* bzw. *System → Speicher*). Die App startet oder
   beendet keine Daueraufnahme.
+- **Aufnahme bei Live-Markierung:** Als Administrator in den Einstellungen eine Dauer wählen.
+  Die App legt dann je Kanal eine Aktionsregel „Micro VMS marker ch N“ an: virtueller
+  Eingang 33 − N (Kanal 1 = Eingang 32) startet eine Aufnahme mit 10 s Vorlauf und der
+  gewählten Dauer. „Keine“ entfernt diese Regeln wieder; andere Regeln fasst die App nicht an.
+  Wer die virtuellen Eingänge ab 32 abwärts selbst nutzt, sollte das berücksichtigen.
 - **Zugriff:** Die Seite ist für alle angemeldeten Kamera-Benutzer erreichbar (ab der Rolle
-  Betrachter, Paket `_all`); Aufzeichnungen werden in AXIS OS verwaltet. Ist in AXIS OS anonymes Betrachten erlaubt, öffnet sich die
+  Betrachter); Aufzeichnungen werden in AXIS OS verwaltet. Ist in AXIS OS anonymes Betrachten erlaubt, öffnet sich die
   App auch ohne Anmeldung und zeigt, was die Kamera anonym erlaubt: immer das Livebild,
   Archiv und Export nur, wenn die Kamera Aufzeichnungen anonym herausgibt. Die App schützt
   dabei nichts selbst; wer Aufzeichnungen nicht öffentlich will, muss das an der Kamera
@@ -142,8 +143,10 @@ die Einstellungen der Kamera.
 
 ## Betrieb
 
-Die App speichert keine eigenen Daten auf der Kamera; Aufzeichnungen und Speicher
-verwaltet AXIS OS. Die einzige lokale Ablage sind die Einstellungen im Browser
+Aufzeichnungen und Speicher verwaltet AXIS OS. Die App speichert in der Kamera nur die
+Markierungen (`localdata/bookmarks.json` im App-Verzeichnis, nicht auf der SD-Karte; höchstens
+2000, geschrieben nur bei einer Änderung). Sie bleiben bei einem App-Update erhalten und
+verschwinden beim Deinstallieren. Die Einstellungen der Oberfläche liegen im Browser
 (`localStorage`).
 
 - Zeiten werden in der Zeitzone des Browsers angezeigt; die Kamera arbeitet intern mit UTC. „Jetzt“ (Live-Zeit, Grenze Live/Archiv, Zukunft in der Timeline) kommt von der Uhr des Computers. Die App vergleicht sie beim Start und alle 30 Minuten mit der Kamera (`time.cgi`, sonst HTTP-`Date`) und warnt, wenn die Abweichung sicher mehr als 1 s beträgt. Das Ergebnis steht unter „Gerät“, in ganzen Sekunden (die Kamera meldet ihre Zeit nur sekundengenau).
@@ -168,16 +171,14 @@ Voraussetzung: Docker.
 ./build.sh
 ```
 
-Ergebnis:
-- `build/Micro_VMS_<version>_all.eap` – ein Paket für **armv7hf und aarch64**, AXIS OS 12.11+.
-- `build/Micro_VMS_<version>_armv7hf_os9.eap` und `..._aarch64_os9.eap` – Legacy-Pakete mit ACAP-3-`package.conf` für die **Embedded-Development-Version 2.x** (AXIS OS 9.70–11.10, auf 8.x experimentell; gebaut mit ACAP SDK 3.1, ohne Neukompilieren der Web-/Shell-App).
-- `build/Micro_VMS_<version>_armv7hf_os11.eap` und `..._aarch64_os11.eap` – Legacy-Pakete für die **Embedded-Development-Version 3.0** (AXIS OS 11.11–12.10). Auf 11.11/12.x ist ein Kameratest nötig; die Web-App selbst ist identisch.
-
-Alle Pakete tragen **dieselbe App-Version** aus `app/manifest.json`; `os9` und `os11` sind nur Ziel-Firmware-Marker, keine zusätzlichen Versionsstellen. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_6_1_all.eap`.
+Ergebnis: `build/Micro_VMS_<version>_armv7hf.eap` und `build/Micro_VMS_<version>_aarch64.eap`,
+gebaut mit dem ACAP Native SDK 1.15 (AXIS OS 11.11 LTS) und damit für AXIS OS 11.11 und
+neuer. Punkte der Version werden zu Unterstrichen, z. B. `Micro_VMS_0_16_0_aarch64.eap`.
 
 ### Tests
 
 Gemockte Tests ohne npm-Abhängigkeiten: `node --test tests/app.test.cjs` (Node 22).
+Der Markierungsspeicher des Kamera-Dienstes: `make -C tests/service` (C-Compiler des Hosts).
 
 ### Release
 
@@ -205,28 +206,29 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 7. Mehrfachansicht prüfen: 2er/4er/6er wählen, leere Kacheln und freie Kanalwahl im Kachelmenü testen. Mit Diagnose prüfen, dass die automatische Auflösung der Kachelgröße folgt. Bei einer PTZ-Kamera erscheint der PTZ-Knopf nur auf PTZ-Kanälen; ein Klick aktiviert PTZ (Knopf bleibt gelb) und öffnet die Steuerung über dem Reiter dieser Kachel. `W` `A` `S` `D` / Pfeile, `Q` / `E`, Mausrad und – falls vorhanden – den Axis-Joystick prüfen; ein aufgezogener Rahmen zoomt auf die Fläche. Die Steuerung muss bei einem Klick außerhalb, bei einer PTZ-Taste, beim Mausrad im Bild und mit `Esc` einklappen, während der Knopf gelb bleibt und die Tasten weiter steuern. Eine andere Kachel wählen: Die Tasten steuern weiter die gelbe Kachel. **PTZ beenden** in der Steuerung beendet die Sitzung; danach dürfen die PTZ-Tasten die Kamera nicht mehr bewegen. PTZ auf einer zweiten Kachel aktivieren: Die erste Sitzung endet, ihr Knopf wird wieder normal. Ein Wechsel in das Archiv lässt die Sitzung aktiviert, beendet aber laufende Bewegungen.
 8. Diagnose in den Einstellungen: Ping, Bandbreite und Auslastung plausibel; im Hintergrund-Tab darf der Ping pausieren.
 9. Als Betrachter prüfen, dass Livebild und Timeline weiterhin nutzbar sind, auch wenn der Speicherstatus nicht gelesen werden darf. Nach einem Kameraneustart Livebild, laufende Aufnahme und alte Aufnahmen erneut prüfen.
-10. Anonymes Betrachten in AXIS OS erlauben und die App in einem privaten Fenster ohne Anmeldung öffnen: Es darf kein Login-Dialog erscheinen. Livebild, Mehrfachansicht und Schnappschuss funktionieren; Archiv und Export erscheinen genau dann, wenn die Kamera-Oberfläche die Aufzeichnungen ebenfalls ohne Login zeigt. **Anmelden** wählen und abbrechen: Die App bleibt anonym. Erneut wählen und anmelden: Die App lädt neu, der Knopf ist weg. Im angemeldeten Fenster über *Apps → Öffnen* muss die App sofort vollständig erscheinen.
+10. Markierungen: Als Bediener live `B` drücken; die Markierung erscheint sofort, Notiz eintragen und speichern. Mit Administrator in den Einstellungen „Aufnahme bei Live-Markierung“ auf 1 Minute stellen, live markieren und prüfen, dass eine Aufnahme mit Vorlauf in der Timeline erscheint und von selbst endet, auch wenn der Browser geschlossen wird. Im Archiv `B` drücken, den Abspielkopf verschieben (der Entwurf bleibt stehen), speichern. Vor/Zurück und Suche prüfen. Als Betrachter: Markierungen sichtbar, Fahne ausgegraut. App aktualisieren: Markierungen bleiben.
+11. Anonymes Betrachten in AXIS OS erlauben und die App in einem privaten Fenster ohne Anmeldung öffnen: Es darf kein Login-Dialog erscheinen. Livebild, Mehrfachansicht und Schnappschuss funktionieren; Archiv und Export erscheinen genau dann, wenn die Kamera-Oberfläche die Aufzeichnungen ebenfalls ohne Login zeigt. **Anmelden** wählen und abbrechen: Die App bleibt anonym. Erneut wählen und anmelden: Die App lädt neu, der Knopf ist weg. Im angemeldeten Fenster über *Apps → Öffnen* muss die App sofort vollständig erscheinen.
 
 ### Projektstruktur
 
 ```
 microvms-acap/
-├── Dockerfile               # ACAP Native SDK 12.11 Build-Container (AXIS OS 12.11+)
-├── Dockerfile.legacy        # ACAP SDK 3.1 für ACAP-3-Legacy-Pakete (AXIS OS 9.x/8.x)
+├── Dockerfile               # ACAP Native SDK 1.15, ein Paket je Architektur (AXIS OS 11.11+)
 ├── build.sh
-├── build-legacy.sh
 ├── scripts/
 │   ├── release.sh           # Version setzen, committen, taggen, pushen
 │   └── github-settings.sh   # Dependabot-Alerts und Security-Updates einschalten
 ├── docs/
 │   ├── adr/                 # Architekturentscheidungen
 │   └── release-notes/       # vX.Y.Z.md je Release
-├── legacy/
-│   ├── Makefile             # No-op, weil die App nicht kompiliert wird
-│   └── package.conf.in      # Vorlage für ACAP-3-package.conf
+├── tests/
+│   ├── app.test.cjs         # Browser-Logik mit gemockter Kamera
+│   └── service/             # Host-Tests des Markierungsspeichers
 └── app/
-    ├── manifest.json        # schemaVersion 2.2.0, architecture "all", settingPage index.html
-    ├── microvms             # Platzhalter-Prozess (hält die App im Status "Running")
+    ├── manifest.json        # schemaVersion 1.7.0, FastCGI-Einträge für die Markierungen
+    ├── Makefile             # baut den Kamera-Dienst (acap-build)
+    ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher (C)
+    ├── microvms-stats       # Auslastung für die Diagnose (vom Dienst gestartet)
     ├── LICENSE              # EUPL-1.2 (wird ins .eap gepackt; Kopie im Wurzelverzeichnis)
     └── html/
         ├── index.html
@@ -234,6 +236,7 @@ microvms-acap/
         ├── i18n.js          # Übersetzungen DE/EN
         ├── app.js           # Hauptlogik
         ├── ptz.js           # PTZ-Steuerung im Kachel-Reiter (nur mit Rechten und auf PTZ-Kanälen)
+        ├── markers.js       # Markierungen: setzen, Notiz, Suche, Vor/Zurück, Aufnahme-Regel
         ├── mkvconcat.js     # Matroska-Zusammenfügen/Entfernen der Tonspur im Browser (ohne Neukodierung)
         ├── ping.txt         # winzige statische Datei für die Ping-Anzeige
         └── vendor/media-stream-library.min.js
@@ -244,4 +247,4 @@ microvms-acap/
 Micro VMS steht unter der [European Union Public Licence v. 1.2](LICENSE) (`EUPL-1.2`). Wer die App verändert und die veränderte Fassung weitergibt, muss sie unter derselben Lizenz veröffentlichen. Die Lizenz ist mit der MIT-Lizenz der mitgelieferten Bibliothek kompatibel. Frühere Releases bis 0.7.3 stehen unter der AGPL-3.0-only; ab 0.7.4 gilt die EUPL-1.2.
 
 Die mitgelieferte [media-stream-library](app/html/vendor/media-stream-library.LICENSE.txt) von Axis Communications AB steht unter der MIT-Lizenz; ihre Lizenzdatei bleibt im Paket (`html/vendor/media-stream-library.LICENSE.txt`). Alle mitgelieferten fremden Komponenten und ihre Lizenzen stehen in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Weitere fremde Komponenten enthält das `.eap` nicht: Die Oberfläche, `mkvconcat.js` und der `microvms`-Prozess sind eigene Dateien, die Icons sind eigene Zeichnungen. Das Build-Image der ACAP Native SDK wird nur zum Bauen verwendet und nicht mitgeliefert.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Weitere fremde Komponenten enthält das `.eap` nicht: Die Oberfläche, `mkvconcat.js`, der Kamera-Dienst `microvms` und `microvms-stats` sind eigene Dateien, die Icons sind eigene Zeichnungen. Der Dienst nutzt die FastCGI-Bibliothek (`libfcgi`) der Kamera-Firmware; sie ist nicht im Paket enthalten. Das Build-Image der ACAP Native SDK wird nur zum Bauen verwendet und nicht mitgeliefert.

@@ -18,8 +18,6 @@ path = [
   ".github/**",
   ".gitignore",
   ".editorconfig",
-  # Generated into package.conf by create-package.sh; keep it free of comments.
-  "legacy/package.conf.in",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Michael Resch"

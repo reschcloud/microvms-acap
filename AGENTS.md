@@ -11,26 +11,30 @@ deviations in [ADR 0020](docs/adr/0020-follow-the-reschcloud-standard.md).
 ## Overview
 
 Micro VMS is a small VMS that runs directly in the web interface of an Axis camera:
-live view, archive with timeline, export and PTZ, without a separate server. It is a
-browser-only ACAP app; the camera's VAPIX and RTSP-over-WebSocket endpoints are the
-backend. Not an official product of Axis Communications.
+live view, archive with timeline, export, PTZ and markers, without a separate server.
+The browser is the whole user interface; the camera's VAPIX and RTSP-over-WebSocket
+endpoints are the backend, plus a small camera service in the app for markers (ADR
+0032). Not an official product of Axis Communications.
 
-Stack: HTML, CSS and vanilla JavaScript in `app/html/`, a POSIX `sh` placeholder process
-in `app/microvms`, packaged as `.eap` by the Axis ACAP SDK (Docker).
+Stack: HTML, CSS and vanilla JavaScript in `app/html/`; a small C camera service in
+`app/service/` (FastCGI, marker store, ADR 0032) as the app's main program; a POSIX `sh`
+stats script `app/microvms-stats`; packaged per architecture by the ACAP Native SDK 1.15
+(Docker).
 
 ## Commands
 
 ```sh
-# build (Docker, Axis ACAP Native SDK 12.11.1, see Dockerfile)
+# build (Docker, Axis ACAP Native SDK 1.15, see Dockerfile)
 ./build.sh
 
 # verify: run all of these before finishing a change
 node --test tests/app.test.cjs
-sh -n build.sh && sh -n build-legacy.sh && sh -n app/microvms && sh -n scripts/release.sh
+make -C tests/service          # camera service store, host cc; without sanitizer runtimes: make -C tests/service SANITIZE=
+sh -n build.sh && sh -n app/microvms-stats && sh -n scripts/release.sh
 reuse lint
 
 # shell linter, if installed
-shellcheck -s sh -S warning build.sh build-legacy.sh app/microvms scripts/release.sh
+shellcheck -s sh -S warning build.sh app/microvms-stats scripts/release.sh
 
 # release (see "Release")
 ./scripts/release.sh X.Y.Z
@@ -39,38 +43,40 @@ shellcheck -s sh -S warning build.sh build-legacy.sh app/microvms scripts/releas
 ./scripts/github-settings.sh
 ```
 
-`./build.sh` replaces the entire ignored `build/` directory with the packaged app tree
-and then calls `./build-legacy.sh`. It produces `build/Micro_VMS_<version>_all.eap`
-(AXIS OS 12.11+), `build/Micro_VMS_<version>_{armv7hf,aarch64}_os9.eap` (ACAP 2
-runtime, AXIS OS 9.70–11.10) and `build/Micro_VMS_<version>_{armv7hf,aarch64}_os11.eap`
-(ACAP 3 runtime, AXIS OS 11.11–12.10) (see `Dockerfile.legacy`). Version dots become
-underscores. Edit `app/`, not
-`build/`.
+`./build.sh` replaces the entire ignored `build/` directory. It builds the packaged app
+trees in `build/{armv7hf,aarch64}/` and `build/Micro_VMS_<version>_{armv7hf,aarch64}.eap`,
+both for AXIS OS 11.11 and newer (ADR 0033). Version dots become underscores. Edit `app/`,
+not `build/`.
 
 For an end-to-end smoke test, install the `.eap` in Axis Apps, start it, and open
 `/local/microvms/index.html` on the camera. The UI uses the camera's existing login and
-same-origin VAPIX/RTSP-over-WebSocket endpoints.
+same-origin VAPIX/RTSP-over-WebSocket endpoints. Without a camera at hand, the marker API
+can be exercised with curl against `/local/microvms/bookmarks.cgi` and
+`bookmarks-edit.cgi` (header `X-Requested-With: microvms`).
 
 ## Architecture
 
 - `app/html/index.html` loads classic scripts directly: `i18n.js`, the vendored
   media-stream library and `mkvconcat.js` provide globals before `app.js` starts;
-  `ptz.js` consumes `window.MicroVms` and subscribes synchronously to `microvms:mode` and
-  `microvms:channel`.
-- `app/microvms` keeps ACAP in the Running state so the camera shows **Open**, and writes
-  the camera load to `/tmp/microvms/stats.json` every 3 s (RAM only). Keep it POSIX `sh`
-  with builtins only.
+  `ptz.js` and `markers.js` consume `window.MicroVms` and subscribe synchronously to
+  `microvms:mode` and `microvms:channel`. `app.js` draws the markers on the timeline;
+  `markers.js` owns their data, the marker bar, search and the recording rule (ADR
+  0034/0035).
+- `app/service/` is the main program `microvms` (ADR 0032): FastCGI for
+  `bookmarks.cgi` (viewer) and `bookmarks-edit.cgi` (operator), the marker store in
+  `localdata/bookmarks.json`, and supervision of `microvms-stats`. `store.c` is plain libc
+  and host-tested; keep platform code in `main.c`.
+- `app/microvms-stats` writes the camera load to `/tmp/microvms/stats.json` every 3 s
+  (RAM only). Keep it POSIX `sh` with builtins only.
 - `app/html/stats.json` is a symlink to `/tmp/microvms/stats.json`; the Diagnostics view
   reads it through the web server.
-- `legacy/` contains the ACAP-3 packaging template; `Dockerfile.legacy` builds the older
-  packages from the same source.
 - All business logic is in `app/html/app.js`; playback, export and the timeline share one
   state. ADR 0009 and ADR 0018 describe the timeline/export design.
 
 ## Invariants and pitfalls
 
 - Edit `app/`, never the generated `build/` directory.
-- The Dockerfiles append `?v=<manifest version>` to every local CSS/JS URL in
+- The Dockerfile appends `?v=<manifest version>` to every local CSS/JS URL in
   `html/index.html`. ACAP serves static files with long cache headers; without this an
   update keeps the old `style.css`/`app.js` in the browser. Do not hardcode `?v=` in
   `app/`.
@@ -80,15 +86,23 @@ same-origin VAPIX/RTSP-over-WebSocket endpoints.
   mapped only with evidence (`0` vs. the physical channel count). The gray timeline track
   allows explicit playback/export of one ambiguous recording by ID without assigning it to
   a channel; `Quad` is not a numbered channel.
-- Dependabot tracks the Docker SDK image and the GitHub Actions, not the vendored
-  JavaScript; the Node version in the workflows is pinned and updated by hand.
+- Dependabot tracks the Docker SDK image (patch updates only: the SDK line sets the
+  AXIS OS floor, ADR 0033) and the GitHub Actions, not the vendored JavaScript; the Node
+  version in the workflows is pinned and updated by hand.
+- Marker writes need `X-Requested-With: microvms` (CSRF guard) and operator rights; the
+  web server checks the rights per CGI from `manifest.json`. Do not add write operations
+  to the `viewer` CGI.
+- The app only touches action rules and configurations whose name starts with
+  "Micro VMS marker"; it never stops a recording.
 - The browser loads nothing from third parties; the app talks only to the camera's own
   origin.
 
 ## Tests
 
-- `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX and
-  playback/export logic.
+- `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX,
+  playback/export logic and `markers.js`.
+- `make -C tests/service` builds and runs the store tests with the host C compiler (with
+  ASan/UBSan where available).
 - A static preview needs mocked API responses; it does not verify streaming or export.
   Playback/export checks need a camera with recordings on configured SD/NAS storage.
 - Camera smoke test: install/start the app and check storage, live view, archive jump,
@@ -101,9 +115,8 @@ same-origin VAPIX/RTSP-over-WebSocket endpoints.
 - Write `docs/release-notes/vX.Y.Z.md` first (user's point of view, German), including a
   `## Beim Update beachten` section ("Keine." if there are none), then run
   `./scripts/release.sh X.Y.Z`. The script checks the tree, notes, version and tag.
-- Every release note includes the package-selection table (`_all`, `_armv7hf_os11`,
-  `_aarch64_os11`, `_armv7hf_os9`, `_aarch64_os9`) and states that `os9`/`os11` are
-  firmware targets, not version parts.
+- Every release note includes the package-selection table (`_armv7hf`, `_aarch64`, both
+  AXIS OS 11.11+).
 - The tag starts `.github/workflows/release.yml`; it runs the CI checks, builds and
   publishes the `.eap` files, and fails if the tag and the version in `app/manifest.json`
   differ or the release notes are missing. Pushing `build/` artifacts is not needed.

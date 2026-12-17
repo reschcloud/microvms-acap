@@ -1,6 +1,6 @@
 # ADR 0019: Legacy package builds for older AXIS OS
 
-**Status:** Accepted, implemented (2026-12-03); legacy package mapping superseded by 0031.
+**Status:** Accepted, implemented (2026-12-03); legacy package mapping superseded by 0031; superseded by 0033.
 
 ## Context
 
