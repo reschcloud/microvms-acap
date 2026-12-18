@@ -157,9 +157,10 @@ void source_to_public_json(const source *src, const source_status *st, sbuf *out
     sbuf_add(out, ",\"firmware\":");
     sbuf_json_string(out, src->firmware);
     sbuf_printf(out, ",\"slot\":%d,\"channels\":%d,\"capabilities\":%u,\"ntpConfigured\":%s,"
-                    "\"clockOffsetMs\":%d,\"credentials\":true",
+                    "\"clockOffsetMs\":%d,\"credentials\":true,\"ntpError\":",
                 src->slot, src->channels, src->capabilities, src->ntp_configured ? "true" : "false",
                 src->clock_offset_ms);
+    sbuf_json_string(out, src->ntp_error);
     if (st) {
         sbuf_printf(out, ",\"online\":%s,\"lastError\":",
                     st->online > 0 ? "true" : st->online == 0 ? "false" : "null");
@@ -198,9 +199,11 @@ void sources_to_store_json(const sources *s, sbuf *out) {
         sbuf_add(out, ",\"firmware\":");
         sbuf_json_string(out, src->firmware);
         sbuf_printf(out, ",\"slot\":%d,\"channels\":%d,\"capabilities\":%u,\"ntpConfigured\":%s,"
-                         "\"clockOffsetMs\":%d,\"createdAt\":%" PRId64 ",\"updatedAt\":%" PRId64 "}",
+                         "\"clockOffsetMs\":%d,\"ntpError\":",
                     src->slot, src->channels, src->capabilities, src->ntp_configured ? "true" : "false",
-                    src->clock_offset_ms, src->created_at, src->updated_at);
+                    src->clock_offset_ms);
+        sbuf_json_string(out, src->ntp_error);
+        sbuf_printf(out, ",\"createdAt\":%" PRId64 ",\"updatedAt\":%" PRId64 "}", src->created_at, src->updated_at);
     }
     sbuf_add(out, "\n]}\n");
 }
@@ -378,6 +381,7 @@ static int parse_source(cursor *c, source *src) {
         else if (!strcmp(key, "channels")) { ok = parse_number(c, &v) && v >= 1 && v <= SOURCE_MAX_CHANNELS; src->channels = (int)v; }
         else if (!strcmp(key, "capabilities")) { ok = parse_number(c, &v) && v >= 0 && v <= 0xffff; src->capabilities = (unsigned)v; }
         else if (!strcmp(key, "ntpConfigured")) ok = parse_bool(c, &src->ntp_configured);
+        else if (!strcmp(key, "ntpError")) ok = parse_string(c, src->ntp_error, sizeof src->ntp_error);
         else if (!strcmp(key, "clockOffsetMs")) { ok = parse_number(c, &v) && v >= INT_MIN && v <= INT_MAX; src->clock_offset_ms = (int)v; }
         else if (!strcmp(key, "createdAt")) { ok = parse_number(c, &v); src->created_at = v; }
         else if (!strcmp(key, "updatedAt")) { ok = parse_number(c, &v); src->updated_at = v; }

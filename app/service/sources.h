@@ -46,6 +46,7 @@ typedef struct {
     int channels;
     unsigned capabilities;
     int ntp_configured;
+    char ntp_error[32];
     int clock_offset_ms;
     int64_t created_at;
     int64_t updated_at;

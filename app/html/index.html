@@ -31,6 +31,7 @@
     <symbol id="ic-fwd-30" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v4.5h-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="ic-camera" viewBox="0 0 24 24"><path d="M4 7.5h3l1.6-2h6.8l1.6 2h3a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.4" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
     <symbol id="ic-network" viewBox="0 0 24 24"><rect x="9" y="2.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="2.5" y="16.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><rect x="15.5" y="16.5" width="6" height="5" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5v4M5.5 16.5v-3a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="ic-hub" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="5" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="19" cy="18" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12M12 12l-5.5 4M12 12l5.5 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-screen" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 20h6M12 16v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-sd" viewBox="0 0 24 24"><path d="M6 3h9l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 3v4M12 3v4M15 3v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
     <symbol id="ic-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 15v5h5M20 9V4h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
@@ -75,6 +76,9 @@
       <option value="6">6</option>
     </select>
     <div class="topbar-right">
+      <button id="btnHub" class="icon-button hidden" type="button" aria-haspopup="dialog" data-i18n-title="hub.title">
+        <svg class="icon"><use href="#ic-hub"/></svg>
+      </button>
       <button id="btnTheater" class="icon-button" type="button" aria-pressed="false" data-i18n-title="theater.toggle">
         <svg class="icon"><use href="#ic-expand"/></svg>
       </button>
@@ -547,39 +551,6 @@
           <button type="button" data-lang="en">English</button>
         </div>
       </section>
-      <section id="sourcesSetting" class="setting hidden">
-        <div class="setting-title" data-i18n="sources.label">Externe Kameras</div>
-        <div id="sourcesList" class="sources-list"></div>
-        <form id="sourceForm" class="source-form">
-          <input id="sourceName" maxlength="64" autocomplete="off" data-i18n-placeholder="sources.name" placeholder="Name">
-          <input id="sourceUrl" maxlength="256" autocomplete="off" data-i18n-placeholder="sources.url" placeholder="https://…">
-          <div class="row">
-            <input id="sourceRootUser" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" value="root" data-i18n-placeholder="sources.rootUser">
-            <input id="sourceRootPassword" class="secret-field" type="text" maxlength="128" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" data-i18n-placeholder="sources.rootPassword">
-          </div>
-          <button id="btnSourceAdd" class="pill accent" type="submit" data-i18n="sources.add">Hinzufügen</button>
-        </form>
-        <p class="muted" data-i18n="sources.hint"></p>
-        <span id="sourceStatus" class="muted" role="status"></span>
-      </section>
-      <section id="markerRecordSetting" class="setting hidden">
-        <div class="setting-title" data-i18n="marker.record.label">Aufnahme bei Live-Markierung</div>
-        <div class="row">
-          <select id="markerRecordSource" data-i18n-title="marker.record.source"></select>
-          <select id="markerRecord" data-i18n-title="marker.record.label">
-          <option value="0" data-i18n="marker.record.none">Keine</option>
-          <option value="30" data-i18n="marker.record.sec30">30 Sekunden</option>
-          <option value="60" data-i18n="marker.record.min1">1 Minute</option>
-          <option value="120" data-i18n="marker.record.min2">2 Minuten</option>
-          <option value="300" data-i18n="marker.record.min5">5 Minuten</option>
-          <option value="600" data-i18n="marker.record.min10">10 Minuten</option>
-          <option value="1800" data-i18n="marker.record.min30">30 Minuten</option>
-          <option value="3600" data-i18n="marker.record.min60">60 Minuten</option>
-          </select>
-        </div>
-        <p class="muted" data-i18n="marker.record.hint"></p>
-        <span id="markerRecordStatus" class="muted" role="status"></span>
-      </section>
       <section class="setting">
         <div class="setting-title" data-i18n="settings.device">Gerät</div>
         <span id="deviceName" hidden></span>
@@ -723,6 +694,52 @@
         <p data-i18n="help.gestureRuler">Im Zeitlineal ziehen: Bereich wählen</p>
         <p data-i18n="help.gestureLane">In einer Spur ziehen: verschieben</p>
         <p data-i18n="help.gestureWheel">Mausrad in der Timeline: zoomen</p>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="hubDialog" class="help-dialog hub-dialog">
+    <div class="help-head">
+      <strong data-i18n="hub.title">Hub</strong>
+      <button id="btnHubClose" class="icon-button" type="button" data-i18n-title="close"><svg class="icon"><use href="#ic-close"/></svg></button>
+    </div>
+    <div class="hub-body">
+      <section id="sourcesSetting" class="setting hidden">
+        <div class="setting-title" data-i18n="sources.label">Externe Kameras</div>
+        <div class="hub-subtitle" data-i18n="sources.discovered">Gefundene Kameras</div>
+        <div id="discoveredList" class="sources-list"></div>
+        <div class="row hub-discover-row">
+          <button id="btnDiscover" class="pill" type="button" data-i18n="sources.scan">Suchen</button>
+          <span id="discoverStatus" class="muted" role="status"></span>
+        </div>
+        <div id="sourcesList" class="sources-list"></div>
+        <form id="sourceForm" class="source-form">
+          <input id="sourceName" maxlength="64" autocomplete="off" data-i18n-placeholder="sources.name" placeholder="Name">
+          <input id="sourceUrl" maxlength="256" autocomplete="off" data-i18n-placeholder="sources.url" placeholder="https://…">
+          <div class="row">
+            <input id="sourceRootUser" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" value="root" data-i18n-placeholder="sources.rootUser">
+            <input id="sourceRootPassword" class="secret-field" type="text" maxlength="128" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" data-i18n-placeholder="sources.rootPassword">
+          </div>
+          <button id="btnSourceAdd" class="pill accent" type="submit" data-i18n="sources.add">Hinzufügen</button>
+        </form>
+        <span id="sourceStatus" class="muted" role="status"></span>
+      </section>
+      <section id="markerRecordSetting" class="setting hidden">
+        <div class="setting-title" data-i18n="marker.record.label">Aufnahme bei Live-Markierung</div>
+        <div class="row">
+          <select id="markerRecordSource"></select>
+          <select id="markerRecord">
+            <option value="0" data-i18n="marker.record.none">Keine</option>
+            <option value="30" data-i18n="marker.record.sec30">30 Sekunden</option>
+            <option value="60" data-i18n="marker.record.min1">1 Minute</option>
+            <option value="120" data-i18n="marker.record.min2">2 Minuten</option>
+            <option value="300" data-i18n="marker.record.min5">5 Minuten</option>
+            <option value="600" data-i18n="marker.record.min10">10 Minuten</option>
+            <option value="1800" data-i18n="marker.record.min30">30 Minuten</option>
+            <option value="3600" data-i18n="marker.record.min60">60 Minuten</option>
+          </select>
+        </div>
+        <span id="markerRecordStatus" class="muted" role="status"></span>
       </section>
     </div>
   </dialog>

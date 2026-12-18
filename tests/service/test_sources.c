@@ -29,6 +29,7 @@ static source fixture(const char *id, const char *name, const char *url) {
     src.channels = 2;
     src.capabilities = SRC_CAP_LIVE | SRC_CAP_PTZ;
     src.ntp_configured = 1;
+    strcpy(src.ntp_error, "bind");
     src.clock_offset_ms = 42;
     src.created_at = src.updated_at = 1790000000000LL;
     return src;
@@ -84,6 +85,7 @@ static void test_store_roundtrip_and_limits(void) {
     CHECK(strstr(pub.data, "\"online\":true") != NULL);
     CHECK(strstr(pub.data, "\"lastError\":\"auth\"") != NULL);
     CHECK(strstr(pub.data, "\"credentials\":true") != NULL);
+    CHECK(strstr(pub.data, "\"ntpError\":\"bind\"") != NULL);
     sbuf_free(&pub);
 
     char dir[] = "/tmp/microvms-sources-XXXXXX";
@@ -96,6 +98,7 @@ static void test_store_roundtrip_and_limits(void) {
     CHECK(sources_load(&back, path) == STORE_OK);
     CHECK(back.count == s.count);
     CHECK(!strcmp(back.items[0].password, "secret password"));
+    CHECK(!strcmp(back.items[0].ntp_error, "bind"));
     CHECK(!strcmp(back.items[0].name, "Einfahrt"));
     CHECK(sources_find(&back, "s_0000000000000001") != NULL);
     CHECK(sources_remove(&back, "s_0000000000000001") == STORE_OK);

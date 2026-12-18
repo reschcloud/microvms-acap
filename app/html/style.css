@@ -1137,3 +1137,10 @@ body.theater #manualSourceInfo { display: none !important; }
 .source-form .row { display: flex; gap: 6px; }
 .source-form .row input { min-width: 0; flex: 1; }
 .source-form .secret-field { -webkit-text-security: disc; text-security: disc; -moz-text-security: disc; }
+
+/* ---------------------------------------------------------------- Hub menu */
+.hub-dialog { width: min(620px, calc(100vw - 32px)); }
+.hub-body { display: flex; flex-direction: column; gap: 18px; padding: 12px 24px 24px; max-height: min(680px, calc(100vh - 110px)); overflow: auto; }
+.hub-subtitle { color: var(--muted); }
+.hub-discover-row { align-items: center; }
+.hub-dialog .setting { display: flex; flex-direction: column; gap: 8px; }

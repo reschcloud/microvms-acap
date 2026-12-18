@@ -19,6 +19,7 @@
  * camera; only VAPIX control calls and file downloads pass through the Hub.
  */
 #define _GNU_SOURCE
+#include "discover.h"
 #include "ntp.h"
 #include "sources.h"
 #include "store.h"
@@ -270,8 +271,10 @@ static int http_request(const source *src, const char *method, const char *path,
     int is_post = method && strcmp(method, "GET") != 0;
 
     curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
-    curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_ANY);
+    if (username && *username) {
+        curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
+        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_ANY);
+    }
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
@@ -464,6 +467,15 @@ static void form_add(sbuf *b, const char *key, const char *val) {
             sbuf_printf(b, "%%%02X", *p);
         }
     }
+}
+
+static void copy_error_text(char *dst, size_t size, const char *text) {
+    if (!size) return;
+    if (!text) text = "";
+    size_t n = 0;
+    while (n + 1 < size && text[n]) n++;
+    memcpy(dst, text, n);
+    dst[n] = '\0';
 }
 
 static int group_has(const char *groups, const char *name) {
@@ -828,13 +840,17 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         probe_source_features(&src);
         snprintf(src.model, sizeof src.model, "%s", model);
         snprintf(src.firmware, sizeof src.firmware, "%s", firmware);
-        if (!local_ip[0]) { reply_error(req, 502, "ntp"); return; }
-        if (!ntp_ok) { reply_error(req, 502, "ntp"); return; }
-        if (!configure_remote_ntp(&src, local_ip, &cl)) {
-            reply_error(req, 502, cl ? cl : "ntp");
-            return;
+        /* NTP is best effort: a failure keeps the source usable and is shown
+         * with its reason in the Hub menu instead of blocking the setup. */
+        if (!local_ip[0]) {
+            copy_error_text(src.ntp_error, sizeof src.ntp_error, "address");
+        } else if (!ntp_ok) {
+            copy_error_text(src.ntp_error, sizeof src.ntp_error, "bind");
+        } else if (!configure_remote_ntp(&src, local_ip, &cl)) {
+            copy_error_text(src.ntp_error, sizeof src.ntp_error, cl ? cl : "ntp");
+        } else {
+            src.ntp_configured = 1;
         }
-        src.ntp_configured = 1;
         measure_source_clock(&src);
         int add = sources_add(&cam_sources, &src);
         if (add != STORE_OK) { reply_store_error(req, add); return; }
@@ -1127,6 +1143,113 @@ static void handle_stream_token(FCGX_Request *req) {
     reply_text(req, 200, "text/plain; charset=utf-8", token);
 }
 
+/* ------------------------------------------------------------ discovery */
+
+static int url_host_is(const char *url, const char *ip) {
+    const char *p = strstr(url, "://");
+    if (!p) return 0;
+    p += 3;
+    size_t n = strcspn(p, ":/?#");
+    return strlen(ip) == n && !strncmp(p, ip, n);
+}
+
+static int source_configured(const char *ip) {
+    for (size_t i = 0; i < cam_sources.count; i++)
+        if (url_host_is(cam_sources.items[i].url, ip)) return 1;
+    return 0;
+}
+
+static void handle_discover(FCGX_Request *req) {
+    if (strcmp(FCGX_GetParam("REQUEST_METHOD", req->envp), "GET")) {
+        reply_error(req, 405, "method");
+        return;
+    }
+    discovered_list found;
+    discovery_init(&found);
+    discovery_scan(&found);
+    sbuf out;
+    sbuf_init(&out);
+    sbuf_add(&out, "{\"cameras\":[");
+    size_t emitted = 0;
+    for (size_t i = 0; i < found.count; i++) {
+        discovered *d = &found.items[i];
+        char model[SOURCE_MODEL_MAX + 1], firmware[SOURCE_FIRMWARE_MAX + 1];
+        char serial[SOURCE_MODEL_MAX + 1], name[SOURCE_NAME_MAX + 1];
+        copy_error_text(model, sizeof model, d->model);
+        copy_error_text(firmware, sizeof firmware, "");
+        copy_error_text(serial, sizeof serial, d->serial);
+        copy_error_text(name, sizeof name, d->name);
+
+        if (d->location[0] && url_host_is(d->location, d->ip)
+            && (!strncmp(d->location, "http://", 7) || !strncmp(d->location, "https://", 8))) {
+            source tmp;
+            memset(&tmp, 0, sizeof tmp);
+            http_result rr;
+            if (http_request(&tmp, "GET", d->location, NULL, NULL, NULL, NULL, &rr) && rr.status == 200) {
+                discovered rd;
+                memset(&rd, 0, sizeof rd);
+                if (discovery_parse_rootdesc(rr.body.data, rr.body.len, &rd)) {
+                    if (rd.name[0]) copy_error_text(name, sizeof name, rd.name);
+                    if (rd.model[0]) copy_error_text(model, sizeof model, rd.model);
+                    if (rd.serial[0]) copy_error_text(serial, sizeof serial, rd.serial);
+                }
+            }
+            http_result_free(&rr);
+        }
+
+        char url[SOURCE_URL_MAX + 1] = "";
+        char wins[SOURCE_URL_MAX + 1];
+        int has_port = d->port > 0 && d->port != 80 && d->port != 443;
+        for (int scheme = 0; scheme < 2 && !url[0]; scheme++) {
+            if (has_port) snprintf(wins, sizeof wins, "%s://%s:%d", scheme ? "http" : "https", d->ip, d->port);
+            else snprintf(wins, sizeof wins, "%s://%s", scheme ? "http" : "https", d->ip);
+            source probe;
+            memset(&probe, 0, sizeof probe);
+            copy_error_text(probe.url, sizeof probe.url, wins);
+            http_result r;
+            int ok = http_request(&probe, "POST", "/axis-cgi/basicdeviceinfo.cgi",
+                                  "{\"apiVersion\":\"1.0\",\"method\":\"getAllUnrestrictedProperties\"}",
+                                  "application/json", NULL, NULL, &r);
+            if (ok && r.status == 200) {
+                char sval[SOURCE_MODEL_MAX + 1];
+                if (json_string_value(r.body.data, "ProdFullName", sval, sizeof sval)
+                    || json_string_value(r.body.data, "ProdShortName", sval, sizeof sval)
+                    || json_string_value(r.body.data, "ProdNbr", sval, sizeof sval))
+                    copy_error_text(model, sizeof model, sval);
+                if (json_string_value(r.body.data, "Version", sval, sizeof sval))
+                    copy_error_text(firmware, sizeof firmware, sval);
+                if (json_string_value(r.body.data, "SerialNumber", sval, sizeof sval))
+                    copy_error_text(serial, sizeof serial, sval);
+                copy_error_text(url, sizeof url, wins);
+            } else if (ok && (r.status == 401 || r.status == 403)) {
+                copy_error_text(url, sizeof url, wins);
+            }
+            http_result_free(&r);
+        }
+        if (!url[0]) continue;
+        if (emitted++) sbuf_add(&out, ",");
+        sbuf_add(&out, "{\"ip\":");
+        sbuf_json_string(&out, d->ip);
+        sbuf_add(&out, ",\"url\":");
+        sbuf_json_string(&out, url);
+        sbuf_add(&out, ",\"name\":");
+        sbuf_json_string(&out, name);
+        sbuf_add(&out, ",\"model\":");
+        sbuf_json_string(&out, model);
+        sbuf_add(&out, ",\"firmware\":");
+        sbuf_json_string(&out, firmware);
+        sbuf_add(&out, ",\"serial\":");
+        sbuf_json_string(&out, serial);
+        sbuf_add(&out, ",\"source\":");
+        sbuf_json_string(&out, d->source);
+        sbuf_printf(&out, ",\"configured\":%s}", source_configured(d->ip) ? "true" : "false");
+    }
+    sbuf_add(&out, "]}\n");
+    if (out.failed) reply_error(req, 500, "memory");
+    else reply(req, 200, out.data);
+    sbuf_free(&out);
+}
+
 /* ------------------------------------------------------------ request body & dispatch */
 
 static int read_body(FCGX_Request *req, char *buf, size_t size) {
@@ -1171,6 +1294,11 @@ static void handle(FCGX_Request *req) {
     if (ends_with(script, "/sources.cgi")) {
         if (strcmp(method, "GET")) { reply_error(req, 405, "method"); return; }
         handle_sources_list(req);
+        return;
+    }
+    if (ends_with(script, "/discover.cgi")) {
+        if (strcmp(method, "GET")) { reply_error(req, 405, "method"); return; }
+        handle_discover(req);
         return;
     }
     if (ends_with(script, "/sources-edit.cgi")) {

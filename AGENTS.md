@@ -65,12 +65,15 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
   0034/0035).
 - `app/service/` is the main program `microvms` (ADR 0032, ADR 0038): FastCGI for
   markers (`bookmarks.cgi` viewer, `bookmarks-edit.cgi` operator), external camera
-  management (`sources.cgi` viewer, `sources-edit.cgi` admin, `vapix.cgi` role-checked
-  whitelist proxy, `stream-token.cgi` viewer), the marker store in
-  `localdata/bookmarks.json`, the source/secret store in `localdata/sources.json`, an
-  SNTP server on UDP 123 for external cameras, and supervision of `microvms-stats`.
-  `store.c`, `sources.c` and `ntp.c` are plain libc/POSIX and host-tested; keep curl and
-  FastCGI platform code in `main.c`.
+  management (`sources.cgi` viewer, `sources-edit.cgi` admin, `discover.cgi` admin,
+  `vapix.cgi` role-checked whitelist proxy, `stream-token.cgi` viewer), the marker store
+  in `localdata/bookmarks.json`, the source/secret store in
+  `localdata/sources.json`, an SNTP server on UDP 123 for external cameras, and
+  supervision of `microvms-stats`. `store.c`, `sources.c`, `ntp.c` and `discover.c` are
+  plain libc/POSIX and host-tested; keep curl and FastCGI platform code in `main.c`.
+  Discovery (ADR 0039) uses SSDP M-SEARCH plus raw mDNS (`_axis-video._tcp`,
+  `_vapix-http._tcp`) and enriches found cameras via rootdesc/basicdeviceinfo; NTP setup
+  is best effort and reports `ntpError` per source without blocking the add.
 - External sources (ADR 0038): max 8 sources, AXIS OS 11.11+, at most 6 visible streams.
   Live/playback streams go directly from the browser to the external camera (hub only
   issues `rtspwssession` tokens); VAPIX control and file downloads/export go through the
@@ -113,8 +116,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
 
 - `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX,
   playback/export logic and `markers.js`.
-- `make -C tests/service` builds and runs the marker store, source store and NTP packet
-  tests with the host C compiler (with ASan/UBSan where available).
+- `make -C tests/service` builds and runs the marker store, source store, NTP packet and
+  discovery parser tests with the host C compiler (with ASan/UBSan where available).
 - A static preview needs mocked API responses; it does not verify streaming or export.
   Playback/export checks need a camera with recordings on configured SD/NAS storage.
 - Camera smoke test: install/start the app and check storage, live view, archive jump,

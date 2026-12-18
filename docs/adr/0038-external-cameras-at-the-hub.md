@@ -1,6 +1,6 @@
 # 0038 – External cameras through the Hub, with direct media streams
 
-- Status: accepted
+- Status: accepted, NTP failure handling and camera discovery refined by 0039
 - Date: 2026-12-18
 
 ## Context

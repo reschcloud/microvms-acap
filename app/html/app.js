@@ -81,6 +81,7 @@
     streamProfiles: [],
     sources: [],                 // external cameras from the hub (/local/microvms/sources.cgi)
     sourcesAvailable: false,
+    discovered: [],
     channelInfoById: new Map(),  // global channel id -> { source, camera, name, sourceName }
     sourceChannels: new Map(),   // source id -> channel count (real VAPIX camera numbers)
     sourceCatalogs: new Map(),   // source id -> record source ids
@@ -4352,20 +4353,24 @@
     return SOURCE_ERRORS.has(code) ? t(`sources.error.${code}`) : t('sources.error.failed', { msg: code });
   }
 
+  const NTP_ERRORS = new Set(['bind', 'address', 'ntp', 'auth', 'tls', 'unreachable', 'timeout', 'http']);
+  function ntpErrorText(code) {
+    return NTP_ERRORS.has(code) ? t(`sources.ntpError.${code}`) : t('sources.error.failed', { msg: code || '?' });
+  }
+
+  function hubAllowed() {
+    return state.localRole.admin && state.sourcesAvailable;
+  }
+
   function renderSources() {
     const section = $('sourcesSetting');
     const box = $('sourcesList');
+    const hubBtn = $('btnHub');
+    hubBtn?.classList.toggle('hidden', !hubAllowed());
     if (!section || !box) return;
-    section.classList.toggle('hidden', !(state.localRole.admin && state.sourcesAvailable));
-    if (!(state.localRole.admin && state.sourcesAvailable)) return;
+    section.classList.toggle('hidden', !hubAllowed());
+    if (!hubAllowed()) return;
     box.replaceChildren();
-    if (!state.sources.length) {
-      const empty = document.createElement('p');
-      empty.className = 'muted';
-      empty.textContent = t('sources.none');
-      box.appendChild(empty);
-      return;
-    }
     for (const src of state.sources) {
       const row = document.createElement('div');
       row.className = 'source-row';
@@ -4379,8 +4384,11 @@
       const stateText = src.online === true ? t('sources.online')
         : src.online === false ? t('sources.offline') : t('sources.unknown');
       const parts = [src.url, src.model, src.firmware ? `AXIS OS ${src.firmware}` : '', stateText,
-        src.lastError ? `${t('sources.lastError')}: ${src.lastError}` : '',
-        src.ntpConfigured ? t('sources.ntp') : t('sources.ntpMissing')];
+        src.lastError ? `${t('sources.lastError')}: ${src.lastError}` : ''];
+      if (src.ntpConfigured === false) {
+        parts.push(src.ntpError ? t('sources.ntpFailed', { reason: ntpErrorText(src.ntpError) })
+          : t('sources.ntpMissing'));
+      }
       detail.textContent = parts.filter(Boolean).join(' · ');
       info.appendChild(detail);
       row.appendChild(info);
@@ -4404,6 +4412,83 @@
     }
   }
 
+  function discoveredConfigured(cam) {
+    if (cam.configured) return true;
+    let host = '';
+    try { host = new URL(cam.url).hostname; } catch (e) { /* ignore */ }
+    return Boolean(host) && state.sources.some((src) => {
+      try { return new URL(src.url).hostname === host; } catch (e) { return false; }
+    });
+  }
+
+  function renderDiscovered() {
+    const box = $('discoveredList');
+    if (!box) return;
+    box.replaceChildren();
+    for (const cam of state.discovered) {
+      if (discoveredConfigured(cam)) continue;
+      const row = document.createElement('div');
+      row.className = 'source-row';
+      const info = document.createElement('div');
+      info.className = 'source-info';
+      const title = document.createElement('strong');
+      title.textContent = cam.name || cam.model || cam.ip;
+      info.appendChild(title);
+      const detail = document.createElement('span');
+      detail.className = 'muted';
+      detail.textContent = [cam.model, cam.firmware ? `AXIS OS ${cam.firmware}` : '', cam.serial, cam.ip]
+        .filter(Boolean).join(' · ');
+      info.appendChild(detail);
+      row.appendChild(info);
+      const use = document.createElement('button');
+      use.type = 'button';
+      use.className = 'pill accent';
+      use.textContent = t('sources.use');
+      use.addEventListener('click', () => {
+        $('sourceName').value = cam.name || cam.model || cam.ip;
+        $('sourceUrl').value = normalizeSourceUrl(cam.url || cam.ip);
+        $('sourceRootPassword').value = '';
+        $('sourceRootPassword').focus?.();
+      });
+      row.appendChild(use);
+      box.appendChild(row);
+    }
+  }
+
+  async function discoverCameras() {
+    if (state.discoveryRunning) return;
+    state.discoveryRunning = true;
+    const status = $('discoverStatus');
+    if (status) status.textContent = t('sources.scanning');
+    try {
+      const res = await fetch('/local/microvms/discover.cgi', { credentials: credentialsMode(), cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      state.discovered = Array.isArray(data?.cameras) ? data.cameras : [];
+      if (status) status.textContent = '';
+    } catch (e) {
+      state.discovered = [];
+      if (status) status.textContent = t('sources.scanFailed');
+    }
+    state.discoveryRunning = false;
+    renderDiscovered();
+  }
+
+  function openHub() {
+    const dialog = $('hubDialog');
+    if (dialog?.showModal) dialog.showModal();
+    else dialog?.classList.remove('hidden');
+    renderSources();
+    renderDiscovered();
+    discoverCameras();
+  }
+
+  function closeHub() {
+    const dialog = $('hubDialog');
+    if (dialog?.close) dialog.close();
+    else dialog?.classList.add('hidden');
+  }
+
   async function sourceEdit(fields, okKey) {
     const status = $('sourceStatus');
     if (status) status.textContent = t('sources.saving');
@@ -4418,8 +4503,16 @@
       let data = {};
       try { data = await res.json(); } catch (e) { /* not JSON */ }
       if (!res.ok) throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { error: data?.error, status: res.status });
-      if (status) status.textContent = t(okKey);
-      toast(t(okKey));
+      const created = fields.op === 'create' ? data && data.source : null;
+      if (created && created.ntpConfigured === false) {
+        const reason = created.ntpError ? ntpErrorText(created.ntpError) : t('sources.ntpMissing');
+        const text = t('sources.createdNtp', { reason });
+        if (status) status.textContent = text;
+        toast(text);
+      } else {
+        if (status) status.textContent = t(okKey);
+        toast(t(okKey));
+      }
       await loadSources();
       await Promise.all([
         loadChannels(),
@@ -4429,6 +4522,7 @@
       ]);
       for (const tile of state.tiles) renderTileMenu(tile);
       renderSources();
+      renderDiscovered();
       document.dispatchEvent(new CustomEvent('microvms:sources'));
       refreshRecordings();
       refreshActiveRecording();
@@ -4454,6 +4548,13 @@
     // Only clear after success: a firmware/login error must leave the inputs intact.
     sourceEdit({ op: 'create', name, url, root_user: rootUser, root_password: rootPassword }, 'sources.created')
       .then((ok) => { if (ok) $('sourceForm')?.reset?.(); });
+  });
+
+  $('btnHub')?.addEventListener('click', openHub);
+  $('btnHubClose')?.addEventListener('click', closeHub);
+  $('btnDiscover')?.addEventListener('click', discoverCameras);
+  $('hubDialog')?.addEventListener('click', (ev) => {
+    if (ev.target === $('hubDialog')) closeHub();
   });
 
   // ------------------------------------------------------------ Wiring
@@ -4639,7 +4740,7 @@
     if (!state.theater) return;
     theaterIdleTimer = setTimeout(() => {
       const focused = document.activeElement;
-      if (focused?.closest?.('.controls, .timeline-panel, .inspector, .app-menu, .help-dialog')) return;
+      if (focused?.closest?.('.controls, .timeline-panel, .inspector, .app-menu, .help-dialog, .hub-dialog')) return;
       bodyClass('theater-idle', true);
     }, 2500);
   }
@@ -4713,6 +4814,7 @@
   function handleEscape() {
     const pickerOpen = state.tiles.some((tile) => tile.picker && !tile.picker.classList.contains('hidden'));
     if (pickerOpen) { state.tiles.forEach((tile) => hideChannelPicker(tile)); return; }
+    if ($('hubDialog')?.open) { closeHub(); return; }
     if ($('helpDialog')?.open) { closeHelp(); return; }
     if ($('inspector').classList.contains('open')) { setInspector(false); return; }
     if (state.selectMode) { setSelectMode(false); return; }
@@ -4729,7 +4831,7 @@
     const action = resolveShortcut(ev, {
       typing,
       button: target?.tagName === 'BUTTON' || target?.tagName === 'SUMMARY',
-      dialog: Boolean($('helpDialog')?.open),
+      dialog: Boolean($('helpDialog')?.open || $('hubDialog')?.open),
     });
     if (!action) return;
     if (action === 'escape') { ev.preventDefault(); handleEscape(); return; }

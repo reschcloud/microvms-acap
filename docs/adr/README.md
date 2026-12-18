@@ -43,4 +43,5 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0035](0035-record-on-a-live-marker-via-action-rule.md) | Record on a live marker through an action rule | accepted, duration choices extended by 0037 |
 | [0036](0036-two-manifests-for-axis-os-11-to-13.md) | One binary, two manifests: AXIS OS 11.11 to 13 | accepted |
 | [0037](0037-short-live-marker-recording.md) | Shorter recording duration (30 seconds) for live markers | accepted |
-| [0038](0038-external-cameras-at-the-hub.md) | External cameras through the Hub with direct media streams | accepted |
+| [0038](0038-external-cameras-at-the-hub.md) | External cameras through the Hub with direct media streams | accepted, NTP failure handling and discovery refined by 0039 |
+| [0039](0039-hub-discovery-and-ntp-fallback.md) | Automatic Axis camera discovery and best-effort NTP setup | accepted |

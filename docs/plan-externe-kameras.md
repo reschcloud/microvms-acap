@@ -7,7 +7,9 @@ Rechte wie lokal, Remote-Konto beim Anlegen mit einmaligen Root-Zugangsdaten
 erzeugen, Aufnahme bei Live-Markierung auch extern, Markierungen nur lokal im
 Hub, Hub als primärer NTP-Server mit Verschiebung des bestehenden NTP-Servers
 auf sekundär. Umgesetzt sind Quellen-/Secret-Speicher, VAPIX-Proxy,
-Konto-Einrichtung, NTP-Konfiguration und SNTP-Server, direkte Streams mit
+Konto-Einrichtung, NTP-Konfiguration und SNTP-Server (NTP-Fehler blockieren das
+Hinzufügen nicht und werden mit Grund angezeigt, ADR 0039), automatische
+Kamera-Erkennung per SSDP und mDNS im separaten Hub-Menü, direkte Streams mit
 Token, Quellen-Fassade und Quellenverwaltung, Kanäle/Timeline/Export/PTZ/
 Markierungen pro Quelle. Offen bleiben Kameratest, TLS-Pinning,
 verschlüsselter Konfigurations-Export und optionale Gruppenfreigabe pro Quelle.

@@ -51,6 +51,11 @@
                     "type": "fastCgi",
                     "name": "stream-token.cgi",
                     "access": "viewer"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "discover.cgi",
+                    "access": "admin"
                 }
             ]
         }

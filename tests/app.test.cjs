@@ -2942,6 +2942,57 @@ test('the root credential fields are hidden from password managers', async () =>
   assert.match(pass, /class="secret-field"/);
 });
 
+test('a found Axis camera fills the form and NTP failures show their reason', async () => {
+  let created = null;
+  const app = await browser({ route: (url, opts) => {
+    if (url.pathname.endsWith('/usergroup.cgi')) return 'someone\nadmin';
+    if (url.pathname.endsWith('/sources.cgi')) {
+      return JSON.stringify({ sources: created ? [created] : [] });
+    }
+    if (url.pathname.endsWith('/discover.cgi')) {
+      return JSON.stringify({ cameras: [{
+        ip: '192.0.2.50', url: 'https://192.0.2.50', name: 'Einfahrt',
+        model: 'AXIS P3265-LVE', firmware: '11.11.77', serial: 'ACCC8E123456',
+        source: 'ssdp', configured: false,
+      }] });
+    }
+    if (url.pathname.endsWith('/sources-edit.cgi')) {
+      const fields = Object.fromEntries(new URLSearchParams(opts.body));
+      if (fields.op === 'create') {
+        created = {
+          id: 's_0123456789abcdef', name: fields.name, url: fields.url, slot: 0,
+          channels: 1, capabilities: 31, ntpConfigured: false, ntpError: 'bind',
+          clockOffsetMs: 0, credentials: true, online: true, lastError: '',
+          model: 'AXIS P3265-LVE', firmware: '11.11.77',
+        };
+        return JSON.stringify({ source: created });
+      }
+    }
+  } });
+  assert.equal(app.element('btnHub').classList.contains('hidden'), false);
+  app.element('btnHub').events.click();
+  await tick();
+  await tick();
+  await tick();
+  const rows = app.element('discoveredList').options;
+  assert.equal(rows.length, 1);
+  const use = rows[0].options[1];
+  use.events.click();
+  assert.equal(app.element('sourceName').value, 'Einfahrt');
+  assert.equal(app.element('sourceUrl').value, 'https://192.0.2.50');
+  app.element('sourceRootPassword').value = 'secret';
+  app.element('sourceForm').events.submit({ preventDefault() {} });
+  await tick();
+  await tick();
+  await tick();
+  assert.match(app.element('sourceStatus').textContent, /sources\.createdNtp/);
+  assert.match(app.element('sourceStatus').textContent, /sources\.ntpError\.bind/);
+  const sourceRows = app.element('sourcesList').options;
+  assert.equal(sourceRows.length, 1);
+  const detail = sourceRows[0].options[0].options[1].textContent;
+  assert.match(detail, /sources\.ntpFailed/);
+});
+
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------
 
 /** Tiny XML tree for the SOAP responses markers.js reads. */

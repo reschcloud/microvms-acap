@@ -110,7 +110,7 @@ Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die
 | PTZ | `/axis-cgi/com/ptz.cgi`, Rechte: `/axis-cgi/usergroup.cgi`, `param.cgi?…Properties.PTZ.PTZ` |
 | Netzstatus | `ping.txt` (statisch, HTTP-Rundlauf), `pipeline.bitrate` der media-stream-library |
 | Markierungen | `/local/microvms/bookmarks.cgi` (lesen, Betrachter), `bookmarks-edit.cgi` (ändern, Bediener) |
-| Externe Kameras | `/local/microvms/sources.cgi` (Betrachter), `sources-edit.cgi` (Admin), `vapix.cgi` (Whitelist-Proxy), `stream-token.cgi` (Betrachter); Medienströme direkt vom Browser zur Kamera |
+| Externe Kameras | `/local/microvms/sources.cgi` (Betrachter), `sources-edit.cgi` (Admin), `discover.cgi` (Admin), `vapix.cgi` (Whitelist-Proxy), `stream-token.cgi` (Betrachter); Medienströme direkt vom Browser zur Kamera |
 | Aufnahme bei Markierung | `/vapix/services` (Aktionsregeln, Administrator), `/axis-cgi/virtualinput/activate.cgi` |
 
 Das Streaming nutzt Axis' MIT-lizenzierte [media-stream-library-js](https://github.com/AxisCommunications/media-stream-library-js) (v13.3.3, im Paket enthalten unter `html/vendor/`).
@@ -136,16 +136,23 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   mit den Rechten des Benutzers neu.
 - **PTZ:** Der PTZ-Knopf erscheint nur mit PTZ-Rechten (Gruppe `ptz` oder Admin) und auf
   Kanälen, die PTZ anbieten.
-- **Externe Kameras:** Als Administrator in den Einstellungen unter *Externe Kameras*
-  Name, URL (ohne Schema wird `https://` ergänzt) und einmalig die Root-Zugangsdaten der Kamera angeben. Der Hub prüft AXIS OS
+- **Externe Kameras:** Alles dazu liegt im separaten **Hub**-Menü (Symbol oben rechts,
+  nur für Administratoren). Der Hub sucht Axis-Kameras im selben Netz automatisch per
+  SSDP/UPnP und Bonjour/mDNS und zeigt neue Funde an; „Übernehmen“ füllt Name und URL
+  (ohne Schema wird `https://` ergänzt), dann fehlen nur die einmaligen Root-Zugangsdaten.
+  Alternativ lässt sich URL und Root-Zugangsdaten von Hand eintragen. Der Hub prüft AXIS OS
   ab 11.11, legt auf der Kamera ein eigenes Konto `microvms` an (Passwort bleibt im Hub,
   wird nicht wieder angezeigt), richtet den Hub als primären NTP-Server ein und
-  verschiebt einen bestehenden primären NTP-Server auf sekundär. Dafür muss der Hub-Dienst
-  UDP 123 binden können. Das Root-Passwort wird nicht gespeichert; die Zugangsdatenfelder sind nicht als Login-Formular für Passwortmanager markiert und ihr Inhalt bleibt bei einem Fehler stehen. Der Browser muss die
-  externe Kamera direkt erreichen und (bei HTTPS) ihrem Zertifikat vertrauen, weil
-  Live/Wiedergabe direkt dorthin streamen. Maximal 8 Quellen, 6 sichtbare Streams;
-  Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt das Konto auf der
-  fernen Kamera bestehen; Zugangsdaten liegen in `localdata/sources.json` (0600).
+  verschiebt einen bestehenden primären NTP-Server auf sekundär. Scheitert die
+  NTP-Einrichtung (z. B. weil UDP 123 nicht gebunden werden kann oder die Kamera die
+  NTP-Einstellungen ablehnt), wird die Kamera trotzdem hinzugefügt und der Grund in der
+  Quellenliste angezeigt. Das Root-Passwort wird nicht gespeichert; die Zugangsdatenfelder
+  sind nicht als Login-Formular für Passwortmanager markiert und ihr Inhalt bleibt bei einem
+  Fehler stehen. Der Browser muss die externe Kamera direkt erreichen und (bei HTTPS) ihrem
+  Zertifikat vertrauen, weil Live/Wiedergabe direkt dorthin streamen. Maximal 8 Quellen, 6
+  sichtbare Streams; Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt
+  das Konto auf der fernen Kamera bestehen; Zugangsdaten liegen in
+  `localdata/sources.json` (0600).
 - **Darstellung und Sprache:** automatisch/hell/dunkel und Deutsch/English in den
   Einstellungen; ohne Auswahl folgt die App dem System bzw. der Browsersprache.
 - **Diagnose:** optional in den Einstellungen; sie liest Kamera-Auslastung und
@@ -225,7 +232,7 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 9. Als Betrachter prüfen, dass Livebild und Timeline weiterhin nutzbar sind, auch wenn der Speicherstatus nicht gelesen werden darf. Nach einem Kameraneustart Livebild, laufende Aufnahme und alte Aufnahmen erneut prüfen.
 10. Markierungen: Als Bediener live `B` drücken; die Markierung erscheint sofort, Notiz eintragen und speichern. Mit Administrator in den Einstellungen „Aufnahme bei Live-Markierung“ auf 1 Minute stellen, live markieren und prüfen, dass eine Aufnahme mit Vorlauf in der Timeline erscheint und von selbst endet, auch wenn der Browser geschlossen wird. Im Archiv `B` drücken, den Abspielkopf verschieben (der Entwurf bleibt stehen), speichern. Vor/Zurück und Suche prüfen. Als Betrachter: Markierungen sichtbar, Fahne ausgegraut. App aktualisieren: Markierungen bleiben.
 11. Anonymes Betrachten in AXIS OS erlauben und die App in einem privaten Fenster ohne Anmeldung öffnen: Es darf kein Login-Dialog erscheinen. Livebild, Mehrfachansicht und Schnappschuss funktionieren; Archiv und Export erscheinen genau dann, wenn die Kamera-Oberfläche die Aufzeichnungen ebenfalls ohne Login zeigt. **Anmelden** wählen und abbrechen: Die App bleibt anonym. Erneut wählen und anmelden: Die App lädt neu, der Knopf ist weg. Im angemeldeten Fenster über *Apps → Öffnen* muss die App sofort vollständig erscheinen.
-12. Externe Kamera (AXIS OS 11.11+): Als Admin in den Einstellungen Name, `https://…` und einmalig die Root-Zugangsdaten angeben. Prüfen, dass auf der fernen Kamera das Konto `microvms` mit Admin-/Operator-/Viewer-/PTZ-Rechten entsteht, die NTP-Einstellungen den Hub als primären und einen früheren NTP-Server als sekundären Eintrag zeigen und das Root-Passwort danach in der App nicht mehr steht. Kanal im Kachelmenü wählen: Livebild, Wiedergabe, Ton, PTZ, Schnappschuss, Timeline/Export und Markierung (inkl. Aufnahme-Regel) prüfen; im Browser-Netzwerkmeter muss der Stream direkt zur fernen Kamera gehen (Hub nur `vapix.cgi`/`stream-token.cgi`). Falsches Passwort, falsche Firmware (< 11.11), offline geschaltete Kamera und Entfernen der Quelle prüfen; lokale Kacheln laufen dabei weiter. Browser ohne Zertifikatsvertrauen zur fernen Kamera muss den Verbindungsfehler verständlich zeigen.
+12. Externe Kamera (AXIS OS 11.11+): Als Admin das **Hub**-Menü öffnen; die automatische Suche (SSDP/mDNS) muss eine Kamera im selben Netz finden, „Übernehmen“ Name und `https://…` füllen. Einmalig die Root-Zugangsdaten angeben. Prüfen, dass auf der fernen Kamera das Konto `microvms` mit Admin-/Operator-/Viewer-/PTZ-Rechten entsteht, die NTP-Einstellungen den Hub als primären und einen früheren NTP-Server als sekundären Eintrag zeigen und das Root-Passwort danach in der App nicht mehr steht. Wenn UDP 123 nicht gebunden oder NTP abgelehnt wird, muss die Kamera trotzdem hinzugefügt werden und die Quellenliste den Grund anzeigen. Kanal im Kachelmenü wählen: Livebild, Wiedergabe, Ton, PTZ, Schnappschuss, Timeline/Export und Markierung (inkl. Aufnahme-Regel) prüfen; im Browser-Netzwerkmeter muss der Stream direkt zur fernen Kamera gehen (Hub nur `vapix.cgi`/`stream-token.cgi`). Falsches Passwort, falsche Firmware (< 11.11), offline geschaltete Kamera und Entfernen der Quelle prüfen; lokale Kacheln laufen dabei weiter. Browser ohne Zertifikatsvertrauen zur fernen Kamera muss den Verbindungsfehler verständlich zeigen.
 
 ### Projektstruktur
 
@@ -243,11 +250,11 @@ microvms-acap/
 │   └── release-notes/       # vX.Y.Z.md je Release
 ├── tests/
 │   ├── app.test.cjs         # Browser-Logik mit gemockter Kamera
-│   └── service/             # Host-Tests von Markierungs-/Quellenspeicher und NTP
+│   └── service/             # Host-Tests von Markierungs-/Quellenspeicher, NTP, Erkennung
 └── app/
     ├── manifest.json        # schemaVersion 2.2.0, FastCGI-Einträge für Markierungen und externe Kameras
     ├── Makefile             # baut den Kamera-Dienst (acap-build, libcurl für den VAPIX-Proxy)
-    ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher, Quellen/NTP (C)
+    ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher, Quellen/NTP, Erkennung (C)
     ├── microvms-stats       # Auslastung für die Diagnose (vom Dienst gestartet)
     ├── LICENSE              # EUPL-1.2 (wird ins .eap gepackt; Kopie im Wurzelverzeichnis)
     └── html/
