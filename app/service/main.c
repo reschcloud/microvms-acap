@@ -1160,21 +1160,33 @@ static void handle_vapix(FCGX_Request *req) {
 
 static void handle_stream_token(FCGX_Request *req) {
     const char *query = FCGX_GetParam("QUERY_STRING", req->envp);
-    char source_id[SOURCE_ID_LEN + 1];
-    if (!query || form_get(query, "source", source_id, sizeof source_id) != 1) {
-        reply_error(req, 400, "invalid");
-        return;
-    }
     /* The stream library appends its own cache-buster with "?" to the tokenUri:
-     * "...?source=s_...?1797..." — cut it off before validating the id. */
-    char *extra = strchr(source_id, '?');
-    if (extra) *extra = '\0';
-    if (!source_id_valid(source_id)) {
+     * "...?source=s_...?1797...". Use a generous buffer before cutting it off:
+     * form_get() rejects values that do not fit, so a SOURCE_ID_LEN buffer would
+     * fail before the "?..." is removed. */
+    char source_raw[128];
+    if (!query || form_get(query, "source", source_raw, sizeof source_raw) != 1) {
+        syslog(LOG_WARNING, "stream-token request without usable source (query=%.80s)",
+               query ? query : "");
         reply_error(req, 400, "invalid");
         return;
     }
+    char *extra = strchr(source_raw, '?');
+    if (extra) *extra = '\0';
+    char source_id[SOURCE_ID_LEN + 1];
+    if (!source_id_valid(source_raw)) {
+        syslog(LOG_WARNING, "stream-token invalid source id (%.40s)", source_raw);
+        reply_error(req, 400, "invalid");
+        return;
+    }
+    memcpy(source_id, source_raw, SOURCE_ID_LEN);
+    source_id[SOURCE_ID_LEN] = '\0';
     source *src = sources_find(&cam_sources, source_id);
-    if (!src) { reply_error(req, 404, "not_found"); return; }
+    if (!src) {
+        syslog(LOG_WARNING, "stream-token unknown source %s", source_id);
+        reply_error(req, 404, "not_found");
+        return;
+    }
     size_t index = (size_t)(src - cam_sources.items);
     char path[96];
     snprintf(path, sizeof path, "/axis-cgi/rtspwssession.cgi?%lld", (long long)now_ms());
