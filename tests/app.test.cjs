@@ -2904,6 +2904,44 @@ test('an external source adds its channels and streams directly to the camera', 
     && u.searchParams.get('url').startsWith('/axis-cgi/param.cgi')));
 });
 
+test('adding a source prepends https and keeps inputs after an error', async () => {
+  let posted = null;
+  const app = await browser({ route: (url, opts) => {
+    if (url.pathname.endsWith('/sources-edit.cgi')) {
+      posted = Object.fromEntries(new URLSearchParams(opts.body));
+      return { ok: false, status: 502, json: async () => ({ error: 'firmware' }) };
+    }
+  } });
+  app.element('sourceName').value = 'Einfahrt';
+  app.element('sourceUrl').value = '192.0.2.20';
+  app.element('sourceRootUser').value = 'root';
+  app.element('sourceRootPassword').value = 'secret';
+  app.element('sourceForm').events.submit({ preventDefault() {} });
+  await tick();
+  await tick();
+  assert.equal(posted.url, 'https://192.0.2.20');
+  assert.equal(posted.root_password, 'secret');
+  assert.equal(app.element('sourceUrl').value, 'https://192.0.2.20', 'the field shows the added scheme');
+  assert.equal(app.element('sourceName').value, 'Einfahrt', 'the form stays filled after an error');
+  assert.equal(app.element('sourceRootUser').value, 'root');
+  assert.equal(app.element('sourceRootPassword').value, 'secret');
+  assert.match(app.element('sourceStatus').textContent, /sources\.error\.firmware/);
+});
+
+test('the root credential fields are hidden from password managers', async () => {
+  const html = readFileSync(require.resolve('../app/html/index.html'), 'utf8');
+  const user = /<input id="sourceRootUser"[^>]*>/.exec(html)?.[0] || '';
+  const pass = /<input id="sourceRootPassword"[^>]*>/.exec(html)?.[0] || '';
+  assert.ok(user && pass);
+  assert.match(user, /autocomplete="off"/);
+  assert.match(user, /data-lpignore="true"/);
+  assert.match(pass, /type="text"/);
+  assert.doesNotMatch(pass, /type="password"/);
+  assert.match(pass, /autocomplete="off"/);
+  assert.match(pass, /data-lpignore="true"/);
+  assert.match(pass, /class="secret-field"/);
+});
+
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------
 
 /** Tiny XML tree for the SOAP responses markers.js reads. */

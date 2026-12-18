@@ -4309,6 +4309,16 @@
 
   // ------------------------------------------------------------ Sources admin UI
 
+  /** A bare host or IP gets https:// automatically; an explicit scheme is kept. */
+  function normalizeSourceUrl(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    if (/^https:\/\//i.test(raw)) return `https://${raw.slice(8)}`;
+    if (/^http:\/\//i.test(raw)) return `http://${raw.slice(7)}`;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) return raw;
+    return `https://${raw}`;
+  }
+
   async function loadLocalRole() {
     try {
       const res = await fetch('/axis-cgi/usergroup.cgi', { credentials: credentialsMode(), cache: 'no-store' });
@@ -4333,11 +4343,13 @@
     } catch (e) { state.sources = []; state.sourcesAvailable = false; }
   }
 
+  const SOURCE_ERRORS = new Set([
+    'invalid', 'limit', 'url', 'auth', 'tls', 'unreachable', 'timeout',
+    'firmware', 'account', 'ntp', 'http', 'storage', 'failed',
+  ]);
   function sourceErrorText(err) {
     const code = err?.error || err?.message || 'failed';
-    const key = `sources.error.${code}`;
-    const text = t(key);
-    return text === key ? t('sources.error.failed', { msg: code }) : text;
+    return SOURCE_ERRORS.has(code) ? t(`sources.error.${code}`) : t('sources.error.failed', { msg: code });
   }
 
   function renderSources() {
@@ -4420,24 +4432,28 @@
       document.dispatchEvent(new CustomEvent('microvms:sources'));
       refreshRecordings();
       refreshActiveRecording();
+      return true;
     } catch (err) {
       if (status) status.textContent = sourceErrorText(err);
       toast(sourceErrorText(err), true);
+      return false;
     }
   }
 
   $('sourceForm')?.addEventListener('submit', (ev) => {
     ev?.preventDefault?.();
     const name = $('sourceName')?.value.trim() || '';
-    const url = $('sourceUrl')?.value.trim() || '';
+    const url = normalizeSourceUrl($('sourceUrl')?.value);
+    if (url) $('sourceUrl').value = url;
     const rootUser = $('sourceRootUser')?.value.trim() || 'root';
     const rootPassword = $('sourceRootPassword')?.value || '';
     if (!name || !url || !rootUser || !rootPassword) {
       $('sourceStatus').textContent = t('sources.error.invalid');
       return;
     }
+    // Only clear after success: a firmware/login error must leave the inputs intact.
     sourceEdit({ op: 'create', name, url, root_user: rootUser, root_password: rootPassword }, 'sources.created')
-      .then(() => { $('sourceForm')?.reset?.(); });
+      .then((ok) => { if (ok) $('sourceForm')?.reset?.(); });
   });
 
   // ------------------------------------------------------------ Wiring

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 /* ------------------------------------------------------------ basics */
@@ -69,31 +70,42 @@ int source_password_valid(const char *password) {
 
 int source_url_normalize(const char *url, char *out, size_t outlen) {
     if (!url || !out || outlen < 8) return 0;
+    char work[SOURCE_URL_MAX + 16];
     while (*url == ' ' || *url == '\t') url++;
     size_t len = strlen(url);
     while (len && (url[len - 1] == ' ' || url[len - 1] == '\t' || url[len - 1] == '/')) len--;
-    if (!len || len > SOURCE_URL_MAX || len >= outlen) return 0;
+    if (!len) return 0;
+    if (memchr(url, ':', len) == NULL) {
+        if (len + 8 > sizeof work) return 0;
+        memcpy(work, "https://", 8);
+        memcpy(work + 8, url, len);
+        work[len + 8] = '\0';
+    } else {
+        if (len >= sizeof work) return 0;
+        memcpy(work, url, len);
+        work[len] = '\0';
+    }
     int https = 0;
-    if (strncmp(url, "https://", 8) == 0 && len > 8) https = 1;
-    else if (strncmp(url, "http://", 7) == 0 && len > 7) https = 0;
+    if (!strncasecmp(work, "https://", 8) && strlen(work) > 8) https = 1;
+    else if (!strncasecmp(work, "http://", 7) && strlen(work) > 7) https = 0;
     else return 0;
     size_t prefix = https ? 8 : 7;
-    const char *host = url + prefix;
-    size_t hostlen = len - prefix;
+    const char *host = work + prefix;
+    size_t hostlen = strlen(host);
     if (hostlen == 0 || hostlen > 255) return 0;
-    if (host[0] == '[') {
-        if (memchr(host, ']', hostlen) == NULL && hostlen > 0) { /* allowed only if closed */ }
-    }
     for (size_t i = 0; i < hostlen; i++) {
         unsigned char c = (unsigned char)host[i];
         if (c <= 0x20 || c == 0x7f || c == '@' || c == '#' || c == '?'
             || c == '\\' || c == ' ' || c == '\t') return 0;
         if (c > 0x7f) return 0;
     }
-    /* Only an optional simple path is accepted; no query/fragment/user info. */
     if (strchr(host, '@') != NULL) return 0;
-    memcpy(out, url, len);
-    out[len] = '\0';
+    size_t total = prefix + hostlen;
+    if (total >= outlen) return 0;
+    /* Canonical lowercase scheme. */
+    if (https) memcpy(out, "https://", 8);
+    else memcpy(out, "http://", 7);
+    memcpy(out + prefix, host, hostlen + 1);
     return 1;
 }
 

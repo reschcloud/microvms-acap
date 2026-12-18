@@ -554,8 +554,8 @@
           <input id="sourceName" maxlength="64" autocomplete="off" data-i18n-placeholder="sources.name" placeholder="Name">
           <input id="sourceUrl" maxlength="256" autocomplete="off" data-i18n-placeholder="sources.url" placeholder="https://…">
           <div class="row">
-            <input id="sourceRootUser" maxlength="64" autocomplete="username" value="root" data-i18n-placeholder="sources.rootUser">
-            <input id="sourceRootPassword" type="password" maxlength="128" autocomplete="current-password" data-i18n-placeholder="sources.rootPassword">
+            <input id="sourceRootUser" maxlength="64" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" value="root" data-i18n-placeholder="sources.rootUser">
+            <input id="sourceRootPassword" class="secret-field" type="text" maxlength="128" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" data-bwignore="true" data-form-type="other" data-i18n-placeholder="sources.rootPassword">
           </div>
           <button id="btnSourceAdd" class="pill accent" type="submit" data-i18n="sources.add">Hinzufügen</button>
         </form>

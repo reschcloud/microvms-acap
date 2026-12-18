@@ -38,6 +38,8 @@ static void test_validation(void) {
     char out[SOURCE_URL_MAX + 1];
     CHECK(source_url_normalize("https://192.0.2.20/", out, sizeof out) && !strcmp(out, "https://192.0.2.20"));
     CHECK(source_url_normalize("http://camera.local:8080/base/", out, sizeof out) && !strcmp(out, "http://camera.local:8080/base"));
+    CHECK(source_url_normalize("192.0.2.20/", out, sizeof out) && !strcmp(out, "https://192.0.2.20"));
+    CHECK(source_url_normalize("HTTPS://Kamera.local/", out, sizeof out) && !strcmp(out, "https://Kamera.local"));
     CHECK(!source_url_normalize("ftp://x", out, sizeof out));
     CHECK(!source_url_normalize("https://user:pw@x", out, sizeof out));
     CHECK(!source_url_normalize("https://x/?a=1", out, sizeof out));

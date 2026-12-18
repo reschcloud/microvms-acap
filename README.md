@@ -137,11 +137,11 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
 - **PTZ:** Der PTZ-Knopf erscheint nur mit PTZ-Rechten (Gruppe `ptz` oder Admin) und auf
   Kanälen, die PTZ anbieten.
 - **Externe Kameras:** Als Administrator in den Einstellungen unter *Externe Kameras*
-  Name, URL und einmalig die Root-Zugangsdaten der Kamera angeben. Der Hub prüft AXIS OS
+  Name, URL (ohne Schema wird `https://` ergänzt) und einmalig die Root-Zugangsdaten der Kamera angeben. Der Hub prüft AXIS OS
   ab 11.11, legt auf der Kamera ein eigenes Konto `microvms` an (Passwort bleibt im Hub,
   wird nicht wieder angezeigt), richtet den Hub als primären NTP-Server ein und
   verschiebt einen bestehenden primären NTP-Server auf sekundär. Dafür muss der Hub-Dienst
-  UDP 123 binden können. Das Root-Passwort wird nicht gespeichert. Der Browser muss die
+  UDP 123 binden können. Das Root-Passwort wird nicht gespeichert; die Zugangsdatenfelder sind nicht als Login-Formular für Passwortmanager markiert und ihr Inhalt bleibt bei einem Fehler stehen. Der Browser muss die
   externe Kamera direkt erreichen und (bei HTTPS) ihrem Zertifikat vertrauen, weil
   Live/Wiedergabe direkt dorthin streamen. Maximal 8 Quellen, 6 sichtbare Streams;
   Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt das Konto auf der

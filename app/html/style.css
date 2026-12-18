@@ -1136,3 +1136,4 @@ body.theater #manualSourceInfo { display: none !important; }
 .source-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .source-form .row { display: flex; gap: 6px; }
 .source-form .row input { min-width: 0; flex: 1; }
+.source-form .secret-field { -webkit-text-security: disc; text-security: disc; -moz-text-security: disc; }
