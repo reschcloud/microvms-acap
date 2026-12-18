@@ -5023,49 +5023,16 @@
   }
 
   // ------------------------------------------------------------ Tooltips
+  // Tooltip bubbles are intentionally not shown anymore; the aria-label on
+  // controls still carries the accessible name.
+  function hideTip() {}
 
-  let tipTimer = null;
-
-  function hideTip() {
-    clearTimeout(tipTimer);
-    $('tooltip').classList.add('hidden');
-  }
-
-  function showTip(element) {
-    const base = element.dataset.tip || (element.dataset.i18nTitle ? t(element.dataset.i18nTitle) : '');
-    if (!base) return;
-    const tip = $('tooltip');
-    tip.textContent = base;
-    tip.classList.remove('hidden');
-    const rect = element.getBoundingClientRect();
-    const width = tip.offsetWidth || 0;
-    const height = tip.offsetHeight || 0;
-    let left = rect.left + rect.width / 2;
-    left = Math.max(8 + width / 2, Math.min(window.innerWidth - 8 - width / 2, left));
-    let top = rect.bottom + 8;
-    if (top + height > window.innerHeight - 8) top = rect.top - height - 8;
-    tip.style.left = `${left}px`;
-    tip.style.top = `${Math.max(8, top)}px`;
-  }
+  function showTip() {}
 
   function tipTarget(node) {
     return node?.closest?.('[data-tip]');
   }
 
-  document.addEventListener?.('pointerover', (ev) => {
-    const target = tipTarget(ev.target);
-    if (!target) return;
-    clearTimeout(tipTimer);
-    tipTimer = setTimeout(() => showTip(target), 380);
-  });
-  document.addEventListener?.('pointerout', (ev) => {
-    if (tipTarget(ev.target)) hideTip();
-  });
-  document.addEventListener?.('focusin', (ev) => {
-    const target = tipTarget(ev.target);
-    if (target) showTip(target);
-  });
-  document.addEventListener?.('focusout', hideTip);
   document.addEventListener?.('pointerdown', hideTip, { capture: true });
 
   $('dayPicker').addEventListener('change', (ev) => {

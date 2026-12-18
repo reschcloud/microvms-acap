@@ -281,6 +281,7 @@
     $('ptzHint').textContent = live ? '' : t('ptz.onlyLive');
     paintCursor();
     startPad();
+    fitPtzCard();
   }
 
   /** The armed tile keeps a yellow button; an open card turns it into "close". */
@@ -421,6 +422,20 @@
     paintCursor();
   }
 
+  /** Keeps the open card inside the viewport instead of clipping its top. */
+  function fitPtzCard() {
+    const card = $('ptzCard');
+    if (!card || card.classList.contains('hidden') || !card.getBoundingClientRect) return;
+    card.style.maxHeight = '';
+    card.style.overflowY = '';
+    const margin = 8;
+    const rect = card.getBoundingClientRect();
+    if (rect.top < margin) {
+      card.style.maxHeight = `${Math.max(180, rect.height - (margin - rect.top))}px`;
+      card.style.overflowY = 'auto';
+    }
+  }
+
   /** The card moves into the tab of the armed tile and opens above it. */
   function openCard(index) {
     const host = tileEl(index, 'tileAudio')?.parentElement;
@@ -430,6 +445,8 @@
     $('ptzCard').classList.remove('hidden');
     paintButtons();
     setLive(ptz.live);
+    fitPtzCard();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(fitPtzCard);
   }
 
   /** The button arms PTZ on its tile; a second click folds the card away. */
@@ -817,6 +834,7 @@
     if ((mode === 'playback' || mode === 'seeking' || mode === 'paused') && ptz.openTile != null) collapseCard();
     setLive(mode === 'live');
   });
+  window.addEventListener('resize', () => fitPtzCard());
   document.addEventListener('microvms:channel', syncSession);
   document.addEventListener('microvms:tiles', refreshButtons);
   wireUi();
