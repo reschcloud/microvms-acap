@@ -2859,8 +2859,34 @@ test('a login through a protected usergroup.cgi counts', async () => {
 
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------
 
+/** Tiny XML tree for the SOAP responses markers.js reads. */
+function miniXml(text) {
+  const root = { localName: '#root', attrs: {}, children: [], textContent: '' };
+  const stack = [root];
+  for (const m of text.matchAll(/<(\/?)([A-Za-z0-9:]+)([^>]*?)(\/?)>|([^<]+)/g)) {
+    if (m[5] !== undefined) { stack.at(-1).textContent += m[5]; continue; }
+    if (m[1]) { stack.pop(); continue; }
+    const node = { localName: m[2].split(':').pop(), attrs: {}, children: [], textContent: '' };
+    for (const a of m[3].matchAll(/([A-Za-z0-9:_-]+)="([^"]*)"/g)) node.attrs[a[1]] = a[2];
+    stack.at(-1).children.push(node);
+    if (!m[4]) stack.push(node);
+  }
+  const finish = (node) => {
+    node.getAttribute = (key) => node.attrs[key] ?? null;
+    node.getElementsByTagName = () => {
+      const out = [];
+      const walk = (n) => { for (const c of n.children) { out.push(c); walk(c); } };
+      walk(node);
+      return out;
+    };
+    node.children.forEach(finish);
+    return node;
+  };
+  return finish(root);
+}
+
 /** Runs markers.js with a tiny DOM, a stubbed MicroVms bridge and a mocked camera. */
-async function markerPage({ service = true, groups = 'operator viewer', live = true, list = [], displayed = fixtureTime, oldest = new Map() } = {}) {
+async function markerPage({ service = true, groups = 'operator viewer', live = true, list = [], displayed = fixtureTime, oldest = new Map(), postDuration } = {}) {
   const nodes = new Map(), requests = [], toasts = [], shown = [], played = [];
   const element = (id) => {
     if (!nodes.has(id)) {
@@ -2874,6 +2900,7 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
         },
         addEventListener(type, fn) { this.events[type] = fn; },
         appendChild: (n) => children.push(n), replaceChildren: () => { children.length = 0; },
+        contains: (n) => n === nodes.get(id),
         focus() {},
       });
     }
@@ -2884,6 +2911,7 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
   const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
   const context = {
     URLSearchParams, Date, Promise, Map, Set, Array, Number, String, Math, JSON, Error,
+    DOMParser: class { parseFromString(text) { return miniXml(text); } },
     setTimeout() {}, setInterval() {},
     confirm: () => true,
     I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : '') },
@@ -2896,9 +2924,23 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
     addEventListener() {},
     fetch: async (href, init = {}) => {
       const url = new URL(href, 'https://camera.invalid/local/microvms/');
-      const body = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : null;
-      requests.push({ path: url.pathname, query: url.search, body, headers: init.headers || {} });
+      const rawBody = typeof init.body === 'string' ? init.body : '';
+      const isForm = /application\/x-www-form-urlencoded/.test(init.headers?.['Content-Type'] || '');
+      const body = isForm ? Object.fromEntries(new URLSearchParams(rawBody)) : null;
+      requests.push({ path: url.pathname, query: url.search, body, rawBody, headers: init.headers || {} });
       if (url.pathname.endsWith('/usergroup.cgi')) return { ok: true, text: async () => `someone\n${groups}\n` };
+      if (url.pathname === '/vapix/services') {
+        let text = '<root/>';
+        if (rawBody.includes('GetActionConfigurations') && postDuration != null) {
+          text = `<root><ActionConfiguration><ConfigurationID>c1</ConfigurationID><Name>Micro VMS marker ch1</Name>`
+            + `<Parameter Name="post_duration" Value="${postDuration}"/></ActionConfiguration></root>`;
+        } else if (rawBody.includes('GetActionRules') && postDuration != null) {
+          text = '<root><ActionRule><RuleID>r1</RuleID><Name>Micro VMS marker ch1</Name><PrimaryAction>c1</PrimaryAction></ActionRule></root>';
+        } else if (rawBody.includes('AddActionConfiguration')) {
+          text = '<root><ConfigurationID>c2</ConfigurationID></root>';
+        }
+        return { ok: true, text: async () => text };
+      }
       if (url.pathname.endsWith('/bookmarks.cgi') && !service) return json({ error: 'path' }, 404);
       if (url.pathname.endsWith('/bookmarks.cgi')) return json({ version: 1, bookmarks: stored.map((m) => ({ ...m })) });
       if (url.pathname.endsWith('/bookmarks-edit.cgi')) {
@@ -2938,6 +2980,7 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
     api: context.MicroVmsMarkers, element, requests, toasts, shown, played,
     stored: () => stored,
     emit: async (type, detail) => { for (const fn of docEvents[type] || []) await fn({ detail }); await tick(); },
+    docPress: (target) => { for (const fn of docEvents.pointerdown || []) fn({ target }); },
     setDisplayed: (t) => { displayed = t; }, setLive: (on) => { live = on; },
   };
 }
@@ -3054,4 +3097,26 @@ test('the marker UI stays hidden without the camera service', async () => {
   const page = await markerPage({ service: false });
   assert.equal(page.element('markerTools').classList.contains('hidden'), true);
   assert.equal(page.api.markers.available, false);
+});
+
+test('a press outside the marker search closes it', async () => {
+  const page = await markerPage();
+  const search = page.element('markerSearch');
+  search.open = true;
+  page.docPress(search);
+  assert.equal(search.open, true, 'a press inside keeps it open');
+  page.docPress(page.element('videoGrid'));
+  assert.equal(search.open, false);
+});
+
+test('the live-marker recording duration can be 30 seconds', async () => {
+  const page = await markerPage({ groups: 'admin', postDuration: 30000 });
+  const select = page.element('markerRecord');
+  assert.equal(select.value, '30', 'an existing 30 s rule is shown as 30');
+  page.requests.length = 0;
+  select.events.change({ target: select });
+  await tick();
+  const adds = page.requests.filter((r) => r.rawBody.includes('AddActionConfiguration'));
+  assert.equal(adds.length, 2, 'one action per channel');
+  for (const r of adds) assert.match(r.rawBody, /Name="post_duration" Value="30000"/);
 });

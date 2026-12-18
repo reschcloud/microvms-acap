@@ -1,6 +1,6 @@
 # 0035 – Record on a live marker through an action rule
 
-- Status: accepted
+- Status: accepted, duration choices extended by 0037
 - Date: 2026-12-17
 
 ## Context

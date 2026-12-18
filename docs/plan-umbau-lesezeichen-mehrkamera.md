@@ -1,8 +1,9 @@
 # Plan: Umbau – Kamera-Dienst, Lesezeichen, Mindestversion, Mehrkamera
 
 **Status:** Etappen 0–3 umgesetzt (2026-12-17), siehe ADR 0032–0035. Etappe 4
-(verschlüsselter Export) und Etappe 5 (Mehrkamera) werden in einem eigenen Plan
-weitergeführt.
+(verschlüsselter Export) und Etappe 5 (Mehrkamera, siehe
+[`plan-externe-kameras.md`](plan-externe-kameras.md)) werden in einem eigenen
+Plan weitergeführt.
 
 **Ergebnis Etappe 0** (AXIS Q2101-TE, AXIS OS 12.11.77, ohne SD/NAS):
 
@@ -363,6 +364,10 @@ Vorschlag, endgültige Pfade nach Etappe 0:
   keine Passphrase in Logs/DOM.
 
 ## 8. Etappe 5: Mehrkamera (Perspektive)
+
+Dieser Abschnitt ist die Kurzfassung der Perspektive; der ausgearbeitete Plan
+für die Einbindung externer Kameras steht in
+[`plan-externe-kameras.md`](plan-externe-kameras.md).
 
 ### 8.1 Architektur
 

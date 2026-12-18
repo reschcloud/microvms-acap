@@ -351,7 +351,7 @@
     try {
       const { actions } = await ownRules();
       const post = Number(actions[0]?.params.post_duration);
-      select.value = actions.length && post > 0 ? String(Math.round(post / 60000)) : '0';
+      select.value = actions.length && post > 0 ? String(Math.round(post / 1000)) : '0';
       $('markerRecordStatus').textContent = '';
     } catch (e) {
       $('markerRecordStatus').textContent = t('marker.record.unreadable');
@@ -360,17 +360,17 @@
 
   /**
    * Replaces the app's own rules: one per channel, virtual input -> record with
-   * pre-buffer and the chosen duration. 0 minutes removes them. Rules and
+   * pre-buffer and the chosen duration in seconds. 0 removes them. Rules and
    * actions of anyone else are never touched.
    */
-  async function writeRecordingSetting(minutes) {
+  async function writeRecordingSetting(seconds) {
     const status = $('markerRecordStatus');
     status.textContent = t('marker.record.saving');
     try {
       const { rules, actions } = await ownRules();
       for (const r of rules) await soap(`<aa:RemoveActionRule><aa:RuleID>${r.id}</aa:RuleID></aa:RemoveActionRule>`);
       for (const a of actions) await soap(`<aa:RemoveActionConfiguration><aa:ConfigurationID>${a.id}</aa:ConfigurationID></aa:RemoveActionConfiguration>`);
-      if (minutes > 0) {
+      if (seconds > 0) {
         for (const channel of ui().channels()) {
           const port = portFor(channel);
           if (port < 1) continue;
@@ -379,7 +379,7 @@
             + '<aa:TemplateToken>com.axis.action.fixed.recording.storage</aa:TemplateToken><aa:Parameters>'
             + `<aa:Parameter Name="stream_options" Value="camera=${channel}"/>`
             + `<aa:Parameter Name="pre_duration" Value="${RULE_PRE_MS}"/>`
-            + `<aa:Parameter Name="post_duration" Value="${minutes * 60000}"/>`
+            + `<aa:Parameter Name="post_duration" Value="${seconds * 1000}"/>`
             + `<aa:Parameter Name="storage_id" Value="${ui().recordingDisk?.() || 'SD_DISK'}"/>`
             + '</aa:Parameters></aa:NewActionConfiguration></aa:AddActionConfiguration>');
           const actionId = local(added, 'ConfigurationID')[0]?.textContent.trim();
@@ -391,7 +391,7 @@
             + `</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>${actionId}</aa:PrimaryAction></aa:NewActionRule></aa:AddActionRule>`);
         }
       }
-      status.textContent = t(minutes > 0 ? 'marker.record.on' : 'marker.record.off');
+      status.textContent = t(seconds > 0 ? 'marker.record.on' : 'marker.record.off');
     } catch (e) {
       status.textContent = t('marker.record.failed', { msg: e.message });
       readRecordingSetting();
@@ -417,6 +417,11 @@
   });
   $('markerQuery')?.addEventListener('input', renderSearch);
   $('markerRecord')?.addEventListener('change', (ev) => writeRecordingSetting(Number(ev.target.value) || 0));
+  // A press outside the search popover closes it, like Esc.
+  document.addEventListener('pointerdown', (ev) => {
+    const search = $('markerSearch');
+    if (search?.open && !search.contains?.(ev.target)) search.open = false;
+  });
 
   document.addEventListener('microvms:marker-key', mark);
   document.addEventListener('microvms:marker-open', (ev) => {
