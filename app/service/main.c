@@ -888,6 +888,28 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         reply(req, 200, "{\"ok\":true}\n");
         return;
     }
+    if (!strcmp(op, "rename")) {
+        char id[SOURCE_ID_LEN + 1], name[SOURCE_NAME_MAX + 1];
+        if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)
+            || form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)) {
+            reply_error(req, 400, "invalid");
+            return;
+        }
+        source *src = sources_find(&cam_sources, id);
+        if (!src) { reply_error(req, 404, "not_found"); return; }
+        size_t index = (size_t)(src - cam_sources.items);
+        int r = sources_rename(&cam_sources, id, name, now_ms());
+        if (r != STORE_OK) { reply_store_error(req, r); return; }
+        if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+        sbuf b;
+        sbuf_init(&b);
+        sbuf_add(&b, "{\"source\":");
+        source_to_public_json(src, &cam_status[index], &b);
+        sbuf_add(&b, "}\n");
+        reply(req, 200, b.data);
+        sbuf_free(&b);
+        return;
+    }
     if (!strcmp(op, "test")) {
         char id[SOURCE_ID_LEN + 1];
         if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)) {

@@ -103,6 +103,10 @@ static void test_store_roundtrip_and_limits(void) {
     CHECK(sources_find(&back, "s_0000000000000001") != NULL);
     CHECK(sources_remove(&back, "s_0000000000000001") == STORE_OK);
     CHECK(sources_remove(&back, "s_0000000000000001") == STORE_ERR_NOT_FOUND);
+    CHECK(sources_rename(&back, "s_0123456789abcdef", "Hof", 1790000001000LL) == STORE_OK);
+    CHECK(!strcmp(back.items[0].name, "Hof") && back.items[0].updated_at == 1790000001000LL);
+    CHECK(sources_rename(&back, "s_0123456789abcdef", "", 1) == STORE_ERR_INVALID);
+    CHECK(sources_rename(&back, "s_ffffffffffffffff", "X", 1) == STORE_ERR_NOT_FOUND);
 
     FILE *f = fopen(path, "w");
     fputs("{broken", f);

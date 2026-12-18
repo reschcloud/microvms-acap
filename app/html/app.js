@@ -82,6 +82,7 @@
     sources: [],                 // external cameras from the hub (/local/microvms/sources.cgi)
     sourcesAvailable: false,
     discovered: [],
+    renamingSource: null,
     channelInfoById: new Map(),  // global channel id -> { source, camera, name, sourceName }
     sourceChannels: new Map(),   // source id -> channel count (real VAPIX camera numbers)
     sourceCatalogs: new Map(),   // source id -> record source ids
@@ -4371,9 +4372,44 @@
     section.classList.toggle('hidden', !hubAllowed());
     if (!hubAllowed()) return;
     box.replaceChildren();
+    if (state.renamingSource && !state.sources.some((src) => src.id === state.renamingSource)) {
+      state.renamingSource = null;
+    }
     for (const src of state.sources) {
       const row = document.createElement('div');
       row.className = 'source-row';
+      if (state.renamingSource === src.id) {
+        const input = document.createElement('input');
+        input.className = 'grow';
+        input.maxLength = 64;
+        input.autocomplete = 'off';
+        input.value = src.name;
+        const saveName = async () => {
+          const name = input.value.trim();
+          if (!name) { input.focus?.(); return; }
+          const ok = await sourceEdit({ op: 'rename', id: src.id, name }, 'sources.renamed');
+          if (ok) { state.renamingSource = null; renderSources(); }
+        };
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault?.(); saveName(); }
+          if (ev.key === 'Escape') { state.renamingSource = null; renderSources(); }
+        });
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.className = 'pill accent';
+        save.textContent = t('sources.save');
+        save.addEventListener('click', saveName);
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.className = 'pill';
+        cancel.textContent = t('sources.cancel');
+        cancel.addEventListener('click', () => { state.renamingSource = null; renderSources(); });
+        row.appendChild(input);
+        row.appendChild(save);
+        row.appendChild(cancel);
+        box.appendChild(row);
+        continue;
+      }
       const info = document.createElement('div');
       info.className = 'source-info';
       const title = document.createElement('strong');
@@ -4392,6 +4428,15 @@
       detail.textContent = parts.filter(Boolean).join(' · ');
       info.appendChild(detail);
       row.appendChild(info);
+      const rename = document.createElement('button');
+      rename.type = 'button';
+      rename.className = 'pill';
+      rename.textContent = t('sources.rename');
+      rename.addEventListener('click', () => {
+        state.renamingSource = src.id;
+        renderSources();
+        $('sourcesList').options?.at?.(-1)?.options?.[0]?.focus?.();
+      });
       const test = document.createElement('button');
       test.type = 'button';
       test.className = 'pill';
@@ -4406,6 +4451,7 @@
           sourceEdit({ op: 'delete', id: src.id }, 'sources.removed');
         }
       });
+      row.appendChild(rename);
       row.appendChild(test);
       row.appendChild(remove);
       box.appendChild(row);

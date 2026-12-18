@@ -2993,6 +2993,42 @@ test('a found Axis camera fills the form and NTP failures show their reason', as
   assert.match(detail, /sources\.ntpFailed/);
 });
 
+test('an added camera can be renamed inline', async () => {
+  let stored = [{
+    id: 's_0123456789abcdef', name: 'Alt', url: 'https://192.0.2.50', slot: 0,
+    channels: 1, capabilities: 31, ntpConfigured: true, ntpError: '',
+    clockOffsetMs: 0, credentials: true, online: true, lastError: '',
+    model: 'AXIS P3265-LVE', firmware: '11.11.77',
+  }];
+  let renameBody = null;
+  const app = await browser({ route: (url, opts) => {
+    if (url.pathname.endsWith('/usergroup.cgi')) return 'someone\nadmin';
+    if (url.pathname.endsWith('/sources.cgi')) return JSON.stringify({ sources: stored });
+    if (url.pathname.endsWith('/sources-edit.cgi')) {
+      const fields = Object.fromEntries(new URLSearchParams(opts.body));
+      if (fields.op === 'rename') {
+        renameBody = fields;
+        stored = stored.map((src) => (src.id === fields.id ? { ...src, name: fields.name } : src));
+        return JSON.stringify({ source: stored[0] });
+      }
+    }
+  } });
+  const row = app.element('sourcesList').options[0];
+  const rename = row.options[1];
+  rename.events.click();
+  const editRow = app.element('sourcesList').options[0];
+  const input = editRow.options[0];
+  input.value = 'Einfahrt';
+  await editRow.options[1].events.click();
+  await tick();
+  await tick();
+  await tick();
+  assert.equal(renameBody.op, 'rename');
+  assert.equal(renameBody.id, 's_0123456789abcdef');
+  assert.equal(renameBody.name, 'Einfahrt');
+  assert.equal(app.element('sourcesList').options[0].options[0].options[0].textContent, 'Einfahrt');
+});
+
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------
 
 /** Tiny XML tree for the SOAP responses markers.js reads. */

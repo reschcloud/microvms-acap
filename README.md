@@ -140,7 +140,7 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   nur für Administratoren). Der Hub sucht Axis-Kameras im selben Netz automatisch per
   SSDP/UPnP und Bonjour/mDNS und zeigt neue Funde an; „Übernehmen“ füllt Name und URL
   (ohne Schema wird `https://` ergänzt), dann fehlen nur die einmaligen Root-Zugangsdaten.
-  Alternativ lässt sich URL und Root-Zugangsdaten von Hand eintragen. Der Hub prüft AXIS OS
+  Alternativ lässt sich URL und Root-Zugangsdaten von Hand eintragen. Kameras lassen sich im Hub-Menü jederzeit umbenennen. Der Hub prüft AXIS OS
   ab 11.11, legt auf der Kamera ein eigenes Konto `microvms` an (Passwort bleibt im Hub,
   wird nicht wieder angezeigt), richtet den Hub als primären NTP-Server ein und
   verschiebt einen bestehenden primären NTP-Server auf sekundär. Scheitert die

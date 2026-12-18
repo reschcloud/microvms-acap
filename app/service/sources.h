@@ -77,6 +77,7 @@ int source_password_valid(const char *password);
 /* Returns SOURCES_OK or a negative SOURCES_ERR_* value. */
 int sources_add(sources *s, const source *src);
 int sources_remove(sources *s, const char *id);
+int sources_rename(sources *s, const char *id, const char *name, int64_t now);
 
 int sources_load(sources *s, const char *path);
 int sources_save(const sources *s, const char *path);

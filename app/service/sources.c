@@ -143,6 +143,15 @@ int sources_remove(sources *s, const char *id) {
     return STORE_OK;
 }
 
+int sources_rename(sources *s, const char *id, const char *name, int64_t now) {
+    if (!s || !id || !source_name_valid(name)) return STORE_ERR_INVALID;
+    source *src = sources_find(s, id);
+    if (!src) return STORE_ERR_NOT_FOUND;
+    snprintf(src->name, sizeof src->name, "%s", name);
+    src->updated_at = now;
+    return STORE_OK;
+}
+
 /* ------------------------------------------------------------ JSON output */
 
 void source_to_public_json(const source *src, const source_status *st, sbuf *out) {

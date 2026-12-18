@@ -1131,6 +1131,7 @@ body.theater #manualSourceInfo { display: none !important; }
 /* ---------------------------------------------------------------- External sources (ADR 0039) */
 .sources-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.source-row input { min-width: 0; flex: 1; }
 .source-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
 .source-info span { overflow-wrap: anywhere; }
 .source-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
