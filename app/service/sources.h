@@ -95,4 +95,4 @@ int firmware_supported(const char *version);   /* AXIS OS >= 11.11 */
 int json_string_value(const char *json, const char *key, char *out, size_t outlen);
 int json_int_value(const char *json, const char *key, long *out);
 /* Builds a setNTPClientConfiguration body: hub first, existing primary second. */
-int ntp_config_body(const char *current_json, const char *hub_ip, char *out, size_t outlen);
+int ntp_config_body(const char *hub_ip, char *out, size_t outlen);

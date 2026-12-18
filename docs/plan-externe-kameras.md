@@ -5,8 +5,7 @@ Abschnitt 4 sind entschieden: nur AXIS OS 11.11+, maximal 8 Quellen und 6
 Streams, Medienströme direkt vom Browser zur Kamera (nicht über den Hub),
 Rechte wie lokal, Remote-Konto beim Anlegen mit einmaligen Root-Zugangsdaten
 erzeugen, Aufnahme bei Live-Markierung auch extern, Markierungen nur lokal im
-Hub, Hub als primärer NTP-Server mit Verschiebung des bestehenden NTP-Servers
-auf sekundär. Umgesetzt sind Quellen-/Secret-Speicher, VAPIX-Proxy,
+Hub, Hub als einziger NTP-Server der hinzugefügten Kameras (ADR 0040). Umgesetzt sind Quellen-/Secret-Speicher, VAPIX-Proxy,
 Konto-Einrichtung, NTP-Konfiguration und SNTP-Server (NTP-Fehler blockieren das
 Hinzufügen nicht und werden mit Grund angezeigt, ADR 0039), automatische
 Kamera-Erkennung per SSDP und mDNS im separaten Hub-Menü, direkte Streams mit

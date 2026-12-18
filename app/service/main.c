@@ -640,10 +640,11 @@ static void probe_source_features(source *src) {
 }
 
 static int configure_remote_ntp(const source *src, const char *hub_ip, const char **error) {
+    char body[512];
+    if (!ntp_config_body(hub_ip, body, sizeof body)) { *error = "ntp"; return 0; }
     http_result r;
-    int ok = http_request(src, "POST", "/axis-cgi/ntp.cgi",
-                          "{\"apiVersion\":\"1.0\",\"context\":\"microvms\",\"method\":\"getNTPInfo\"}",
-                          "application/json", src->username, src->password, &r);
+    int ok = http_request(src, "POST", "/axis-cgi/ntp.cgi", body, "application/json",
+                          src->username, src->password, &r);
     if (!ok) {
         *error = curl_error_code(r.code);
         http_result_free(&r);
@@ -652,25 +653,6 @@ static int configure_remote_ntp(const source *src, const char *hub_ip, const cha
     if (r.status == 401 || r.status == 403) {
         http_result_free(&r);
         *error = "auth";
-        return 0;
-    }
-    if (r.status != 200 || strstr(r.body.data, "\"error\"") != NULL) {
-        http_result_free(&r);
-        *error = "ntp";
-        return 0;
-    }
-    char body[1024];
-    if (!ntp_config_body(r.body.data, hub_ip, body, sizeof body)) {
-        http_result_free(&r);
-        *error = "ntp";
-        return 0;
-    }
-    http_result_free(&r);
-    ok = http_request(src, "POST", "/axis-cgi/ntp.cgi", body, "application/json",
-                      src->username, src->password, &r);
-    if (!ok) {
-        *error = curl_error_code(r.code);
-        http_result_free(&r);
         return 0;
     }
     int good = r.status == 200 && !(r.body.data && strstr(r.body.data, "\"error\""));

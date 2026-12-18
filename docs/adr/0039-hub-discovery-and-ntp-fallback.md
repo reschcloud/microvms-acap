@@ -1,6 +1,6 @@
 # 0039 – Automatic camera discovery and best-effort NTP setup
 
-- Status: accepted
+- Status: accepted, NTP server list superseded by 0040
 - Date: 2026-12-18
 
 ## Context
@@ -19,8 +19,8 @@ neighbouring IP Tool for AXIS project.
   `ntpConfigured: false` and an `ntpError` reason (`bind`, `address`, `ntp`,
   `auth`, `tls`, `unreachable`, `timeout`, `http`). The Hub menu shows the
   localized reason; the source remains usable and the error can be retried by
-  testing the source. NTP setup still makes the Hub primary and moves the old
-  primary to secondary when it succeeds.
+  testing the source. NTP setup configures the Hub as the only NTP server when it succeeds
+  (ADR 0040).
 - **Automatic discovery (`discover.cgi`, admin):** the Hub service scans the
   local network on two tracks, modelled on `ip-tool-for-axis`:
   - SSDP/UPnP M-SEARCH to `239.255.255.250:1900` for

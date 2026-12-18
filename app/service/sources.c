@@ -575,66 +575,12 @@ int firmware_supported(const char *version) {
     return major > 11 || (major == 11 && minor >= 11);
 }
 
-/* Reads an array of plain strings from key. Returns count parsed (up to max). */
-static size_t json_string_array(const char *json, const char *key, char list[][128], size_t max) {
-    const char *v = json_find_value(json, key);
-    if (!v || *v != '[') return 0;
-    v++;
-    size_t count = 0;
-    while (*v && *v != ']' && count < max) {
-        while (*v == ' ' || *v == ',' || *v == '\t' || *v == '\r' || *v == '\n') v++;
-        if (*v == ']') break;
-        if (*v != '"') break;
-        v++;
-        size_t o = 0;
-        while (*v && *v != '"') {
-            char ch = *v++;
-            if (ch == '\\') {
-                if (!*v) break;
-                char esc = *v++;
-                ch = esc == 'n' ? '\n' : esc == 'r' ? '\r' : esc == 't' ? '\t' : esc;
-            }
-            if (o + 1 < 128) list[count][o++] = ch;
-        }
-        if (*v != '"') break;
-        list[count][o] = '\0';
-        count++;
-        v++;
-    }
-    return count;
-}
-
-static void copy_bounded(char *dst, size_t size, const char *src) {
-    size_t n = strnlen(src, size - 1);
-    memcpy(dst, src, n);
-    dst[n] = '\0';
-}
-
-int ntp_config_body(const char *current_json, const char *hub_ip, char *out, size_t outlen) {
-    if (!current_json || !hub_ip || !*hub_ip || !out || outlen == 0) return 0;
-    char servers[8][128];
-    size_t max = 5;
-    long m = 0;
-    if (json_int_value(current_json, "maxSupportedStaticServers", &m) && m >= 1 && m <= 8) max = (size_t)m;
-    size_t n = json_string_array(current_json, "staticServers", servers, 8);
-    if (n == 0) n = json_string_array(current_json, "advertisedServers", servers, 8);
-    char picked[9][128];
-    size_t count = 0;
-    copy_bounded(picked[count++], 128, hub_ip);
-    for (size_t i = 0; i < n && count < max && count < 9; i++) {
-        if (!servers[i][0] || strcmp(servers[i], hub_ip) == 0) continue;
-        int dup = 0;
-        for (size_t j = 0; j < count; j++) if (strcmp(picked[j], servers[i]) == 0) dup = 1;
-        if (dup) continue;
-        copy_bounded(picked[count++], 128, servers[i]);
-    }
+int ntp_config_body(const char *hub_ip, char *out, size_t outlen) {
+    if (!hub_ip || !*hub_ip || !out || outlen == 0) return 0;
     sbuf b;
     sbuf_init(&b);
     sbuf_add(&b, "{\"apiVersion\":\"1.0\",\"context\":\"microvms\",\"method\":\"setNTPClientConfiguration\",\"params\":{\"enabled\":true,\"NTSEnabled\":false,\"serversSource\":\"static\",\"staticServers\":[");
-    for (size_t i = 0; i < count; i++) {
-        if (i) sbuf_add(&b, ",");
-        sbuf_json_string(&b, picked[i]);
-    }
+    sbuf_json_string(&b, hub_ip);
     sbuf_add(&b, "]}}");
     int ok = !b.failed && b.len + 1 < outlen;
     if (ok) memcpy(out, b.data, b.len + 1);

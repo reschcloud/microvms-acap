@@ -133,18 +133,11 @@ static void test_helpers(void) {
     long n;
     CHECK(json_int_value("{\"maxSupportedStaticServers\":3}", "maxSupportedStaticServers", &n) && n == 3);
     char body[512];
-    const char *old = "{\"data\":{\"client\":{\"maxSupportedStaticServers\":5,"
-                      "\"staticServers\":[\"192.0.2.10\",\"ntp.example\"],\"advertisedServers\":[]}}}";
-    CHECK(ntp_config_body(old, "192.0.2.1", body, sizeof body));
-    CHECK(strstr(body, "\"staticServers\":[\"192.0.2.1\",\"192.0.2.10\",\"ntp.example\"]") != NULL);
+    CHECK(ntp_config_body("192.0.2.1", body, sizeof body));
+    CHECK(strstr(body, "\"staticServers\":[\"192.0.2.1\"]") != NULL);
     CHECK(strstr(body, "\"serversSource\":\"static\"") != NULL);
-    /* DHCP-provided servers are reused as secondary when no static server exists. */
-    const char *dhcp = "{\"data\":{\"client\":{\"staticServers\":[],\"advertisedServers\":[\"dhcp.ntp\"]}}}";
-    CHECK(ntp_config_body(dhcp, "192.0.2.1", body, sizeof body));
-    CHECK(strstr(body, "\"staticServers\":[\"192.0.2.1\",\"dhcp.ntp\"]") != NULL);
-    /* Existing primary equal to the hub is not duplicated. */
-    CHECK(ntp_config_body(old, "192.0.2.10", body, sizeof body));
-    CHECK(strstr(body, "\"staticServers\":[\"192.0.2.10\",\"ntp.example\"]") != NULL);
+    CHECK(strstr(body, "\"NTSEnabled\":false") != NULL);
+    CHECK(!ntp_config_body("", body, sizeof body));
 }
 
 int main(void) {
