@@ -76,9 +76,17 @@
     storageState: 'loading',
     channelCount: 1,
     channels: [{ camera: 1, name: t('channel.default', { n: 1 }) }],
-    channel: 1,                  // VAPIX camera number (1-based)
+    channel: 1,                  // global channel id (local channel number for source local)
     sourceCatalog: [],
     streamProfiles: [],
+    sources: [],                 // external cameras from the hub (/local/microvms/sources.cgi)
+    sourcesAvailable: false,
+    channelInfoById: new Map(),  // global channel id -> { source, camera, name, sourceName }
+    sourceChannels: new Map(),   // source id -> channel count (real VAPIX camera numbers)
+    sourceCatalogs: new Map(),   // source id -> record source ids
+    sourceProfiles: new Map(),   // source id -> stream profiles
+    sourceLadders: new Map(),    // source id -> resolution ladder
+    localRole: { admin: false, operator: false, viewer: true },
   };
 
   // ---------------------------------------------------------------- Tiles
@@ -166,6 +174,85 @@
     get(k) { try { return localStorage.getItem(STORE + k); } catch (e) { return null; } },
     set(k, v) { try { localStorage.setItem(STORE + k, v); } catch (e) { /* ignore */ } },
   };
+
+  // ---- External sources (ADR 0039) -------------------------------------------
+  // Channels are addressed by one global number: local channels keep their VAPIX
+  // number, external channels get 10000 + sourceIndex * 1000 + camera. Everything
+  // in the app keeps using a single numeric channel id; channelInfo() resolves
+  // source and real VAPIX camera at the API boundary.
+  const EXT_CHANNEL_BASE = 10000;
+  const EXT_CHANNEL_STRIDE = 1000;
+  const CAP_AUDIO = 1 << 4;
+  const CAP_PTZ = 1 << 3;
+
+  function channelId(sourceId, camera) {
+    if (!sourceId || sourceId === 'local') return Number(camera);
+    const index = state.sources.findIndex((src) => src.id === sourceId);
+    const src = index >= 0 ? state.sources[index] : null;
+    const slot = Number.isInteger(src?.slot) ? src.slot : Math.max(0, index);
+    return EXT_CHANNEL_BASE + slot * EXT_CHANNEL_STRIDE + Number(camera);
+  }
+
+  function channelInfo(channel) {
+    const known = state.channelInfoById.get(channel);
+    if (known) return known;
+    const entry = state.channels.find((c) => c.camera === channel);
+    if (entry?.source && entry.source !== 'local') {
+      return { source: entry.source, camera: entry.realCamera ?? Number(channel), name: entry.name, sourceName: entry.sourceName || '' };
+    }
+    return { source: 'local', camera: Number(channel) || 1, name: entry?.name || '' };
+  }
+
+  const sourceOfChannel = (channel) => channelInfo(channel).source;
+  function sourceById(id) {
+    if (!id || id === 'local') return null;
+    return state.sources.find((src) => src.id === id) || null;
+  }
+  function sourceNameOf(id) {
+    if (!id || id === 'local') return '';
+    return sourceById(id)?.name || id;
+  }
+  function sourceChannelCount(sourceId) {
+    if (!sourceId || sourceId === 'local') return state.channelCount;
+    return state.sourceChannels.get(sourceId) || sourceById(sourceId)?.channels || 1;
+  }
+  function sourceCatalogOf(sourceId) {
+    if (!sourceId || sourceId === 'local') return state.sourceCatalog;
+    return state.sourceCatalogs.get(sourceId) || [];
+  }
+  function firstChannelOfSource(sourceId) {
+    const entry = state.channels.find((c) => (c.source || 'local') === (sourceId || 'local'));
+    return entry ? channelInfo(entry.camera).camera : 1;
+  }
+  function profilesFor(sourceId) {
+    if (!sourceId || sourceId === 'local') return state.streamProfiles;
+    return state.sourceProfiles.get(sourceId) || [];
+  }
+
+  /**
+   * All camera API calls go through this boundary. The local camera keeps its
+   * same-origin URLs; an external source is proxied by the hub (hu VAPIX only,
+   * media streams connect directly to the camera from the browser).
+   */
+  function sourceFetch(sourceId, url, opts = {}) {
+    if (!sourceId || sourceId === 'local') {
+      return fetch(url, { credentials: credentialsMode(), cache: 'no-store', ...opts });
+    }
+    if (!sourceById(sourceId)) {
+      return Promise.reject(Object.assign(new Error(`unknown source ${sourceId}`), { status: 404 }));
+    }
+    const method = String(opts.method || 'GET').toUpperCase();
+    const params = new URLSearchParams({ source: sourceId, url });
+    const headers = { ...(opts.headers || {}), 'X-Requested-With': 'microvms' };
+    return fetch(`/local/microvms/vapix.cgi?${params}`, {
+      method,
+      headers,
+      body: method === 'GET' ? undefined : opts.body,
+      signal: opts.signal,
+      credentials: credentialsMode(),
+      cache: 'no-store',
+    });
+  }
 
   // ---- Access (ADR 0025) ------------------------------------------------------
   // With anonymous viewing on, the camera serves this page without a login. The app
@@ -329,19 +416,19 @@
     el.classList.remove('hidden');
   }
 
-  async function fetchText(url, opts) {
+  async function fetchText(url, opts, source = 'local') {
     let signal = opts?.signal;
     if (AbortSignal.timeout && (!signal || AbortSignal.any)) {
       const timeout = AbortSignal.timeout(12000);
       signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     }
-    const res = await fetch(url, { credentials: credentialsMode(), cache: 'no-store', ...opts, signal });
+    const res = await sourceFetch(source, url, { ...opts, signal });
     if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText} (${url.split('?')[0]})`), { status: res.status });
     return res.text();
   }
 
-  async function fetchXml(url, opts) {
-    const text = await fetchText(url, opts);
+  async function fetchXml(url, opts, source = 'local') {
+    const text = await fetchText(url, opts, source);
     const doc = new DOMParser().parseFromString(text, 'text/xml');
     if (doc.getElementsByTagName('parsererror').length) throw new Error(t('err.xml'));
     return doc;
@@ -353,8 +440,8 @@
     return el;
   }
 
-  async function fetchParams(group) {
-    const text = await fetchText(`/axis-cgi/param.cgi?action=list&group=${encodeURIComponent(group)}`);
+  async function fetchParams(group, source = 'local') {
+    const text = await fetchText(`/axis-cgi/param.cgi?action=list&group=${encodeURIComponent(group)}`, undefined, source);
     const out = {};
     text.split(/\r?\n/).forEach((l) => {
       const i = l.indexOf('=');
@@ -377,8 +464,8 @@
    * and keep it in memory until it is saved. Exports and snapshots used to be
    * browser-native downloads, whose bytes no page can see (ADR 0028).
    */
-  async function fetchCameraFile(url, { signal, onProgress, failMessage } = {}) {
-    const res = await fetch(url, { credentials: credentialsMode(), cache: 'no-store', signal });
+  async function fetchCameraFile(url, { signal, onProgress, failMessage, source = 'local' } = {}) {
+    const res = await sourceFetch(source, url, { signal });
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
       await res.body?.cancel?.();
@@ -419,8 +506,17 @@
   const resolvedLayout = () =>
     (state.layout === 'auto' || phoneQuery?.matches ? autoLayoutSize() : Number(state.layout) || 1);
 
-  const channelOptionText = (c) =>
-    multiChannel() && c.name !== t('channel.default', { n: c.camera }) ? `${c.camera}: ${c.name}` : c.name;
+  function channelOptionText(c) {
+    const info = channelInfo(c.camera);
+    if (info.source && info.source !== 'local') {
+      const source = sourceByName(info.source);
+      const multi = sourceChannelCount(info.source) > 1;
+      const name = c.name || t('channel.default', { n: info.camera });
+      return multi ? `${source}: ${info.camera} · ${name}` : `${source} · ${name}`;
+    }
+    return multiChannel() && c.name !== t('channel.default', { n: c.camera }) ? `${c.camera}: ${c.name}` : c.name;
+  }
+  const sourceByName = (id) => sourceById(id)?.name || id;
 
   function loadLayoutPreference() {
     const saved = store.get('layout');
@@ -497,8 +593,8 @@
   }
 
   /** Profiles with a usable resolution, smallest first. */
-  function rankedProfiles() {
-    return state.streamProfiles
+  function rankedProfiles(source = 'local') {
+    return profilesFor(source)
       .map((profile, index) => ({ profile, index, pixels: profilePixels(profile), bitrate: profileBitrate(profile) }))
       .filter((p) => p.pixels != null)
       .sort((a, b) => a.pixels - b.pixels || a.bitrate - b.bitrate || a.index - b.index);
@@ -509,8 +605,8 @@
   const SMALL_STREAMS_ABOVE = 2;
 
   /** Up to two streams get the largest resolvable profile, more streams the smallest. */
-  function autoProfileName() {
-    const ranked = rankedProfiles();
+  function autoProfileName(source = 'local') {
+    const ranked = rankedProfiles(source);
     if (!ranked.length) return '';
     return (activeStreamCount() > SMALL_STREAMS_ABOVE ? ranked[0] : ranked[ranked.length - 1]).profile.name;
   }
@@ -555,11 +651,14 @@
     return ladder;
   }
 
-  async function loadResolutions() {
+  async function loadResolutions(source = 'local') {
+    let ladder = [];
     try {
-      const p = await fetchParams('Properties.Image.Resolution');
-      state.resolutionLadder = resolutionLadder(p['root.Properties.Image.Resolution'] ?? p['Properties.Image.Resolution']);
-    } catch (e) { state.resolutionLadder = []; }
+      const p = await fetchParams('Properties.Image.Resolution', source);
+      ladder = resolutionLadder(p['root.Properties.Image.Resolution'] ?? p['Properties.Image.Resolution']);
+    } catch (e) { ladder = []; }
+    state.sourceLadders.set(source, ladder);
+    if (source === 'local') state.resolutionLadder = ladder;
   }
 
   const resText = (r) => `${r.w}x${r.h}`;
@@ -608,10 +707,12 @@
   }
 
   function effectiveProfile(tile) {
-    if (tile.profile && tile.profile !== 'auto' && state.streamProfiles.some((p) => p.name === tile.profile)) {
+    const source = tile.channel == null ? 'local' : sourceOfChannel(tile.channel);
+    const profiles = profilesFor(source);
+    if (tile.profile && tile.profile !== 'auto' && profiles.some((p) => p.name === tile.profile)) {
       return tile.profile;
     }
-    return tile.autoFallback ? '' : autoProfileName();
+    return tile.autoFallback ? '' : autoProfileName(source);
   }
 
   function loadTilePreferences(tile) {
@@ -622,7 +723,7 @@
     tile.resolution = '';
     if (tile.channel == null) return;
     const savedProfile = store.get(`stream.${tile.channel}`);
-    if (savedProfile && (savedProfile === 'auto' || state.streamProfiles.some((p) => p.name === savedProfile))) {
+    if (savedProfile && (savedProfile === 'auto' || profilesFor(sourceOfChannel(tile.channel)).some((p) => p.name === savedProfile))) {
       tile.profile = savedProfile;
     }
     tile.resolution = store.get(`resolution.${tile.channel}`) || '';
@@ -654,14 +755,17 @@
     }
     chSel.value = tile.channel == null ? '' : String(tile.channel);
 
+    const source = tile.channel == null ? 'local' : sourceOfChannel(tile.channel);
+    const profiles = profilesFor(source);
+    const ladder = state.sourceLadders.get(source) || (source === 'local' ? state.resolutionLadder : []);
     const streamSel = $(tileId(tile, 'tileStream'));
     streamSel.replaceChildren();
     const auto = document.createElement('option');
     auto.value = '';
-    auto.textContent = state.resolutionLadder?.length ? t('tile.stream.autoSize')
-      : autoProfileName() ? `${t('tile.stream.auto')} – ${autoProfileName()}` : t('tile.stream.auto');
+    auto.textContent = ladder?.length ? t('tile.stream.autoSize')
+      : autoProfileName(source) ? `${t('tile.stream.auto')} – ${autoProfileName(source)}` : t('tile.stream.auto');
     streamSel.appendChild(auto);
-    for (const p of state.streamProfiles) {
+    for (const p of profiles) {
       const o = document.createElement('option');
       o.value = p.name;
       o.textContent = p.name;
@@ -670,13 +774,13 @@
       streamSel.appendChild(o);
     }
     streamSel.value = tile.profile && tile.profile !== 'auto' ? tile.profile : '';
-    streamSel.disabled = !state.streamProfiles.length || tile.channel == null;
+    streamSel.disabled = !profiles.length || tile.channel == null;
 
     const resSel = $(tileId(tile, 'tileResolution'));
     resSel.value = tile.resolution || '';
     resSel.disabled = tile.channel == null;
     const resRow = $(tileId(tile, 'tileResolutionRow'));
-    if (resRow) resRow.classList.toggle('hidden', state.streamProfiles.length > 0);
+    if (resRow) resRow.classList.toggle('hidden', profiles.length > 0);
 
     updateTileLabel(tile);
     updateTileAudio(tile);
@@ -892,19 +996,59 @@
       count = parseInt(p['root.Properties.Image.NbrOfViews'] || p['Properties.Image.NbrOfViews'], 10) || 1;
     } catch (e) { /* single channel */ }
 
-    const channels = [];
+    const localChannels = [];
     let names = {};
     try { names = await fetchParams('Image'); } catch (e) { /* names optional */ }
     const get = (i, key) => names[`root.Image.I${i}.${key}`] ?? names[`Image.I${i}.${key}`];
     for (let i = 0; i < count; i++) {
       if ((get(i, 'Enabled') || 'yes').toLowerCase() === 'no') continue;
       const name = get(i, 'Name');
-      channels.push({ camera: i + 1, name: name || t('channel.default', { n: i + 1 }) });
+      localChannels.push({ camera: i + 1, name: name || t('channel.default', { n: i + 1 }) });
     }
-    if (!channels.length) channels.push({ camera: 1, name: t('channel.default', { n: 1 }) });
-    state.channels = channels;
+    if (!localChannels.length) localChannels.push({ camera: 1, name: t('channel.default', { n: 1 }) });
     state.channelCount = Math.max(1, count);
 
+    const channels = localChannels.map((c) => ({ ...c, source: 'local' }));
+    state.channelInfoById.clear();
+    state.sourceChannels.set('local', state.channelCount);
+    for (const c of channels) {
+      state.channelInfoById.set(c.camera, { source: 'local', camera: c.camera, name: c.name, sourceName: '' });
+    }
+
+    // External sources: load their channels through the hub proxy. If one is
+    // offline, fall back to the stored channel count so the source stays visible.
+    await Promise.all(state.sources.map(async (src) => {
+      let remoteCount = src.channels || 1;
+      let remoteNames = {};
+      try {
+        const p = await fetchParams('Properties.Image.NbrOfViews', src.id);
+        const n = parseInt(p['root.Properties.Image.NbrOfViews'] || p['Properties.Image.NbrOfViews'], 10);
+        if (Number.isFinite(n) && n > 0) remoteCount = Math.min(SOURCE_MAX_CHANNELS_UI, n);
+      } catch (e) { /* use stored count */ }
+      try { remoteNames = await fetchParams('Image', src.id); } catch (e) { /* names optional */ }
+      const getRemote = (i, key) => remoteNames[`root.Image.I${i}.${key}`] ?? remoteNames[`Image.I${i}.${key}`];
+      let added = 0;
+      for (let i = 0; i < remoteCount; i++) {
+        if ((getRemote(i, 'Enabled') || 'yes').toLowerCase() === 'no') continue;
+        const localCamera = i + 1;
+        const gid = channelId(src.id, localCamera);
+        const name = getRemote(i, 'Name') || t('channel.default', { n: localCamera });
+        channels.push({ camera: gid, realCamera: localCamera, source: src.id, sourceName: src.name, name });
+        state.channelInfoById.set(gid, { source: src.id, camera: localCamera, name, sourceName: src.name });
+        added++;
+      }
+      if (!added) {
+        // Offline/unknown source: still offer one channel so it can be selected
+        // and show its connection error instead of silently disappearing.
+        const gid = channelId(src.id, 1);
+        const name = t('channel.default', { n: 1 });
+        channels.push({ camera: gid, realCamera: 1, source: src.id, sourceName: src.name, name });
+        state.channelInfoById.set(gid, { source: src.id, camera: 1, name, sourceName: src.name });
+      }
+      state.sourceChannels.set(src.id, Math.max(1, remoteCount));
+    }));
+
+    state.channels = channels;
     applyLayout();
     const saved = parseInt(store.get('channel'), 10);
     const wanted = channels.some((c) => c.camera === saved) ? saved : channels[0].camera;
@@ -912,27 +1056,40 @@
     if (target) setActiveTile(target);
     syncLayoutControls();
   }
+  const SOURCE_MAX_CHANNELS_UI = 64;
 
-  async function loadStreamProfiles() {
+  async function loadStreamProfiles(source = 'local') {
+    let list = [];
     try {
-      const res = await fetch('/axis-cgi/streamprofile.cgi', {
+      const res = await sourceFetch(source, '/axis-cgi/streamprofile.cgi', {
         method: 'POST',
-        credentials: credentialsMode(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ apiVersion: '1.0', method: 'list', params: { streamProfileName: [] } }),
       });
-      if (!res.ok) return;
-      const j = await res.json();
-      const list = j.data && j.data.streamProfile;
-      state.streamProfiles = Array.isArray(list) ? list : [];
-    } catch (e) { state.streamProfiles = []; }
+      if (res.ok) {
+        const j = await res.json();
+        const raw = j.data && j.data.streamProfile;
+        list = Array.isArray(raw) ? raw : [];
+      }
+    } catch (e) { list = []; }
+    state.sourceProfiles.set(source, list);
+    if (source === 'local') state.streamProfiles = list;
+  }
+
+  async function loadAllStreamProfiles() {
+    await Promise.all(['local', ...state.sources.map((src) => src.id)].map((source) => loadStreamProfiles(source)));
     for (const tile of state.tiles) {
       loadTilePreferences(tile);
       renderTileMenu(tile);
     }
   }
 
-  const channelName = (cam = state.channel) => (state.channels.find((c) => c.camera === cam) || {}).name || t('channel.default', { n: cam });
+  function channelName(cam = state.channel) {
+    const entry = state.channels.find((c) => c.camera === cam);
+    const info = channelInfo(cam);
+    const name = entry?.name || t('channel.default', { n: info.camera });
+    return info.source && info.source !== 'local' ? `${sourceNameOf(info.source)} · ${name}` : name;
+  }
 
 
   // ------------------------------------------------------------ VAPIX recordings
@@ -971,30 +1128,36 @@
 
   async function loadRecordingSources() {
     if (!access.archive) return;
-    if (!multiChannel()) return;
-    try {
-      const doc = await fetchXml('/axis-cgi/record/list.cgi?listentity=source');
-      state.sourceCatalog = Array.from(xmlElement(doc, 'sources').getElementsByTagName('source'), (el) => el.textContent.trim());
-    } catch (e) { /* some cameras don't report source identifiers */ }
+    const sources = ['local', ...state.sources.map((src) => src.id)];
+    await Promise.all(sources.map(async (source) => {
+      try {
+        const doc = await fetchXml('/axis-cgi/record/list.cgi?listentity=source', undefined, source);
+        const list = Array.from(xmlElement(doc, 'sources').getElementsByTagName('source'), (el) => el.textContent.trim());
+        state.sourceCatalogs.set(source, list);
+        if (source === 'local') state.sourceCatalog = list;
+      } catch (e) { /* some cameras don't report source identifiers */ }
+    }));
   }
 
   function selectChannel(rows, channel) {
-    const count = state.channelCount;
-    const evidence = new Set([...state.sourceCatalog, ...rows.map((r) => r.source)]);
+    const info = channelInfo(channel);
+    const count = sourceChannelCount(info.source);
+    const catalog = sourceCatalogOf(info.source);
+    const evidence = new Set([...catalog, ...rows.map((r) => r.source)]);
     const zero = evidence.has('0');
     const one = evidence.has(String(count));
     // A device that knows only one numbered source records just one channel: the first enabled one.
     const numbered = [...evidence].filter((s) => /^\d+$/.test(s));
-    const sole = numbered.length === 1 && state.sourceCatalog.includes(numbered[0]) ? numbered[0] : null;
+    const sole = numbered.length === 1 && catalog.includes(numbered[0]) ? numbered[0] : null;
     const recs = [], unknown = [];
     for (const r of rows) {
       if (/^quad$/i.test(r.source)) continue; // not one of the numbered channels
-      if (!multiChannel()) { recs.push(r); continue; }
+      if (count <= 1) { recs.push(r); continue; }
       const n = /^\d+$/.test(r.source) ? Number(r.source) : NaN;
-      const mapped = zero !== one ? n + (zero ? 1 : 0) : r.source === sole ? state.channels[0].camera : NaN;
+      const mapped = zero !== one ? n + (zero ? 1 : 0) : r.source === sole ? firstChannelOfSource(info.source) : NaN;
       if (mapped >= 1 && mapped <= count) {
-        if (mapped === channel) recs.push(r);
-      } else if (!Number.isFinite(n) || n > count || n === channel || n + 1 === channel) {
+        if (mapped === info.camera) recs.push(r);
+      } else if (!Number.isFinite(n) || n > count || n === info.camera || n + 1 === info.camera) {
         unknown.push(r);
       }
     }
@@ -1002,12 +1165,13 @@
   }
 
   async function listRecordings(from, to, { channel = state.channel, signal } = {}) {
-    const { rows, complete } = await listRecordingRows(from, to, { signal });
+    const source = sourceOfChannel(channel);
+    const { rows, complete } = await listRecordingRows(from, to, { signal, source });
     return { ...selectChannel(rows, channel), complete };
   }
 
   /** All recordings in a range, every source (paged); the channel split is selectChannel's job. */
-  async function listRecordingRows(from, to, { signal } = {}) {
+  async function listRecordingRows(from, to, { signal, source = 'local' } = {}) {
     if (to != null && to < from) return { rows: [], complete: true };
     const p = new URLSearchParams({ starttime: isoUtc(from), sortorder: 'ascending', maxnumberofresults: String(PAGE_SIZE) });
     if (to != null) p.set('stoptime', isoUtc(to));
@@ -1016,7 +1180,7 @@
       signal?.throwIfAborted();
       // Axis pages with the index of the first result; IDs deduplicate an overlapping boundary.
       if (page) p.set('startatresultnumber', String(seen.size));
-      const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal });
+      const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal }, source);
       const container = doc.getElementsByTagName('recordings')[0];
       const rows = parseRecordings(doc);
       const before = seen.size;
@@ -1032,8 +1196,9 @@
   }
 
   async function findRecordingAtOrAfter(time, options, exclude) {
+    const source = options.source || sourceOfChannel(options.channel);
     const p = new URLSearchParams({ starttime: isoUtc(time), sortorder: 'ascending', maxnumberofresults: '200' });
-    const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal: options.signal });
+    const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal: options.signal }, source);
     const different = (r) => !exclude || r.id !== exclude.id || r.disk !== exclude.disk;
     const overlaps = (r) => different(r) && r.start <= time && time < recStop(r);
     const { recs, unknown } = selectChannel(parseRecordings(doc), options.channel);
@@ -1055,10 +1220,14 @@
   const CLIP_RESTART = 3000;    // more than 3 s into a clip: "previous" goes to its start
 
   async function clipRecordings(params, signal) {
-    const doc = await fetchXml(`/axis-cgi/record/list.cgi?${new URLSearchParams(params)}`, { signal });
-    const rows = parseRecordings(doc);
     const channels = [...new Set(visibleTiles().map((tile) => tile.channel))];
-    return channels.flatMap((channel) => selectChannel(rows, channel).recs);
+    const sources = [...new Set(channels.map(sourceOfChannel))];
+    const rowsBySource = new Map();
+    await Promise.all(sources.map(async (source) => {
+      const doc = await fetchXml(`/axis-cgi/record/list.cgi?${new URLSearchParams(params)}`, { signal }, source);
+      rowsBySource.set(source, parseRecordings(doc));
+    }));
+    return channels.flatMap((channel) => selectChannel(rowsBySource.get(sourceOfChannel(channel)) || [], channel).recs);
   }
 
   /** Start of the next clip after `time`, or of the clip `time` is in / the one before it. */
@@ -1272,11 +1441,31 @@
         setStreamStatus(tile, 'error', msg);
       }
     };
+    // Media streams stay direct: local camera on the same origin, external
+    // cameras from the browser straight to the camera (ADR 0039). The hub only
+    // issues the short-lived rtspwssession token.
+    const sourceInfo = channelInfo(tile.channel);
+    const external = sourceById(sourceInfo.source);
+    let wsOpts = {};
+    let rtspOpts = { parameters };
+    if (external) {
+      try {
+        const base = new URL(external.url);
+        const scheme = base.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsOpts = {
+          uri: `${scheme}//${base.host}/rtsp-over-websocket`,
+          tokenUri: `/local/microvms/stream-token.cgi?source=${encodeURIComponent(external.id)}`,
+          protocol: 'binary',
+          timeout: 10007,
+        };
+        rtspOpts = { parameters, hostname: base.host };
+      } catch (e) { /* malformed stored URL: fall back to local defaults */ }
+    }
     let pipeline;
     try {
       pipeline = new MSL.Html5VideoPipeline({
-        ws: {},                      // default: ws(s)://<camera>/rtsp-over-websocket
-        rtsp: { parameters },        // rtsp://<camera>/axis-media/media.amp?...
+        ws: wsOpts,
+        rtsp: rtspOpts,
         mediaElement: video,
       });
       tile.pipeline = pipeline;
@@ -1349,7 +1538,8 @@
     ? ['audio=1', ...(tile.audioAnyCodec ? [] : ['audiocodec=aac'])] : ['audio=0']);
 
   function liveParameters(tile = activeTile()) {
-    const params = [`camera=${tile.channel}`];
+    const info = channelInfo(tile.channel);
+    const params = [`camera=${info.camera}`];
     const choice = liveChoice(tile);
     tile.streamed = choice;
     // Profile first, explicit values after it override it ("last value wins")
@@ -1879,7 +2069,11 @@
   function audioAvailable(tile) {
     if (tile.channel == null || !audioSupported()) return false;
     if (tile.mode === 'playback' && tile.rec?.hasAudio === false) return false;
-    if (state.cameraAudio === true) return true;
+    const info = channelInfo(tile.channel);
+    if (info.source !== 'local') {
+      const capacities = sourceById(info.source)?.capabilities || 0;
+      if (capacities & CAP_AUDIO) return true;
+    } else if (state.cameraAudio === true) return true;
     return Boolean(state.recordingsByChannel.get(tile.channel)?.recs?.some((rec) => rec.hasAudio));
   }
 
@@ -2744,14 +2938,33 @@
    */
   async function oldestRecordings() {
     const out = new Map();
-    if (!access.archive || state.storageState !== 'ready' || !state.disks?.length) return out;
-    if (!state.disks.every((d) => d.status === 'ok' || d.status === 'disconnected')) return out;
-    if (!state.disks.some((d) => d.status === 'ok')) return out;
+    if (!access.archive) return out;
+    const sources = [...new Set(state.channels.map((c) => c.source || 'local'))];
     const p = new URLSearchParams({ recordingid: 'all', sortorder: 'ascending', maxnumberofresults: '100' });
-    const rows = parseRecordings(await fetchXml(`/axis-cgi/record/list.cgi?${p}`));
-    for (const { camera } of state.channels) {
-      const { recs } = selectChannel(rows, camera);
-      if (recs.length) out.set(camera, Math.min(...recs.map((r) => r.start)));
+    for (const source of sources) {
+      let disks = null;
+      if (source === 'local' || !state.channels.some((c) => (c.source || 'local') !== 'local')) {
+        if (state.storageState !== 'ready' || !state.disks?.length) continue;
+        disks = state.disks;
+      } else {
+        try {
+          const doc = await fetchXml('/axis-cgi/disks/list.cgi?diskid=all', undefined, source);
+          disks = Array.from(xmlElement(doc, 'disks').getElementsByTagName('disk'), (d) => ({
+            status: (d.getAttribute('status') || '').toLowerCase(),
+          })).filter((d) => d.status);
+        } catch (e) { continue; }
+        if (!disks.length) continue;
+      }
+      if (!disks.every((d) => d.status === 'ok' || d.status === 'disconnected')) continue;
+      if (!disks.some((d) => d.status === 'ok')) continue;
+      let rows;
+      try {
+        rows = parseRecordings(await fetchXml(`/axis-cgi/record/list.cgi?${p}`, undefined, source));
+      } catch (e) { continue; }
+      for (const { camera } of state.channels.filter((c) => (c.source || 'local') === source)) {
+        const { recs } = selectChannel(rows, camera);
+        if (recs.length) out.set(camera, Math.min(...recs.map((r) => r.start)));
+      }
     }
     return out;
   }
@@ -2832,11 +3045,25 @@
     if (!background) timelineStatus(t('tl.loading'));
     const from = viewStart - margin;
     const to = Math.min(viewEnd + margin, nowCamera());
-    // The camera lists every source in one answer: one request, split per channel.
+    // Each source lists its recordings in one answer: one request per source,
+    // split per channel of that source.
+    const sourceGroups = new Map();
+    for (const channel of channels) {
+      const source = sourceOfChannel(channel);
+      if (!sourceGroups.has(source)) sourceGroups.set(source, []);
+      sourceGroups.get(source).push(channel);
+    }
     let results;
     try {
-      const { rows, complete } = await listRecordingRows(from, to, { signal: request.signal });
-      results = channels.map((channel) => ({ channel, ...selectChannel(rows, channel), complete }));
+      const groups = await Promise.all([...sourceGroups.entries()].map(async ([source, list]) => {
+        try {
+          const { rows, complete } = await listRecordingRows(from, to, { signal: request.signal, source });
+          return list.map((channel) => ({ channel, ...selectChannel(rows, channel), complete }));
+        } catch (error) {
+          return list.map((channel) => ({ channel, error }));
+        }
+      }));
+      results = groups.flat();
     } catch (e) {
       results = channels.map((channel) => ({ channel, error: e }));
     }
@@ -2900,8 +3127,10 @@
       : (frameCanvas(tile.video) || tile.lastFrame);
     if (!frame) { toast(t('ctl.snapshot.none'), true); return; }
     const at = currentWall(tile);
-    const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-    const name = `${hostLabel()}_snapshot${suffix}_${fmtStamp(at)}.jpg`;
+    const info = channelInfo(tile.channel);
+    const suffix = (multiChannel() || info.source !== 'local') ? `_ch${info.camera}` : '';
+    const label = info.source === 'local' ? hostLabel() : (sourceNameOf(info.source) || hostLabel()).replace(/[^\w.-]+/g, '_');
+    const name = `${label}_snapshot${suffix}_${fmtStamp(at)}.jpg`;
     const url = frame.toBlob
       ? null
       : frame.toDataURL('image/jpeg', 0.95);
@@ -3131,10 +3360,11 @@
   }
 
   /** A range with a single segment: fetch that one file through the page and save it. */
-  async function exportDirect(c, base, signal) {
+  async function exportDirect(c, base, signal, source = 'local') {
     const name = `${base}_${fmtStamp(c.s)}.mkv`;
     let lastPaint = 0;
     await downloadCameraFile(exportUrl(c, `${base}_${fmtStamp(c.s)}`), name, {
+      source,
       signal,
       failMessage: (status) => t('exp.partFailed', { n: 1, status }),
       onProgress: (bytes) => {
@@ -3148,10 +3378,10 @@
   }
 
   /** Load parts one after another and merge each parameter block into its own .mkv. */
-  async function exportMerged(chosen, base, signal, clipChannel, { includeAudio = true, label = '' } = {}) {
+  async function exportMerged(chosen, base, signal, clipChannel, { includeAudio = true, label = '', source = 'local' } = {}) {
     const a = chosen[0].s;
     const sources = chosen.map((c, i) => async () => {
-      const res = await fetch(exportUrl(c, `${base}_part${i + 1}`), { credentials: credentialsMode(), signal });
+      const res = await sourceFetch(source, exportUrl(c, `${base}_part${i + 1}`), { signal });
       const type = res.headers.get('content-type') || '';
       if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
         await res.body?.cancel();
@@ -3268,9 +3498,11 @@
           const chosen = planExport(data.recs.filter(overlaps), a, b);
           if (!chosen.length) { outcomes.push({ channel, none: true }); continue; }
           if (chosen.some(({ r }) => !r.disk)) throw new Error(t('err.xml'));
-          const base = manual ? `${name}_recording`
-            : channels.length > 1 ? `${name}_ch${channel}` : name;
-          const clipChannel = manual ? t('video.manualSource') : multiChannel() ? channelName(channel) : null;
+          const source = sourceOfChannel(channel);
+          const sourceTag = source === 'local' ? '' : `_${(sourceNameOf(source) || source).replace(/[^\w.-]+/g, '_')}`;
+          const base = manual ? `${name}_recording${sourceTag}`
+            : channels.length > 1 ? `${name}${sourceTag}_ch${channelInfo(channel).camera}` : `${name}${sourceTag}`;
+          const clipChannel = manual ? t('video.manualSource') : (multiChannel() || source !== 'local') ? channelName(channel) : null;
           const duration = chosen.reduce((ms, c) => ms + c.e - c.s, 0);
 
           // One segment can come straight from the camera. Any range spanning
@@ -3278,10 +3510,10 @@
           // one merged file per format, not one file per clip.
           let fileCount = 1;
           if (chosen.length === 1 && includeAudio) {
-            await exportDirect(chosen[0], base, signal);
+            await exportDirect(chosen[0], base, signal, source);
           } else {
             try {
-              const merged = await exportMerged(chosen, base, signal, clipChannel, { includeAudio, label });
+              const merged = await exportMerged(chosen, base, signal, clipChannel, { includeAudio, label, source });
               fileCount = merged.files.length;
             } catch (e) {
               const incompatible = window.MkvConcat?.MkvConcatIncompatibleError;
@@ -3929,6 +4161,9 @@
    * list still decides then.
    */
   function noArchiveStorage() {
+    // External sources may have recordings even when the local camera has no
+    // storage; their own disks decide during archive access.
+    if (state.sources.length > 0) return false;
     if (state.storageState !== 'ready') return false;
     const disk = mainDisk();
     return !disk || (disk.id === 'SD_DISK' && disk.status === 'disconnected');
@@ -4052,16 +4287,158 @@
     if (!channels.length) return;
     try {
       const now = nowCamera();
-      const { rows } = await listRecordingRows(now - 5 * MIN, now, { signal: request.signal });
-      if (request.signal.aborted) return;
-      const ongoing = (r) => r.status === 'recording' && (!r.stop || r.stop > now - MIN);
-      for (const c of channels) state.recordingNow.set(c, selectChannel(rows, c).recs.some(ongoing));
+      const groups = new Map();
+      for (const c of channels) {
+        const source = sourceOfChannel(c);
+        if (!groups.has(source)) groups.set(source, []);
+        groups.get(source).push(c);
+      }
+      await Promise.all([...groups.entries()].map(async ([source, list]) => {
+        const { rows } = await listRecordingRows(now - 5 * MIN, now, { signal: request.signal, source });
+        if (request.signal.aborted) return;
+        const ongoing = (r) => r.status === 'recording' && (!r.stop || r.stop > now - MIN);
+        for (const c of list) state.recordingNow.set(c, selectChannel(rows, c).recs.some(ongoing));
+      }));
     } catch (e) {
       if (request.signal.aborted) return;
       channels.forEach((c) => state.recordingNow.delete(c));
     }
     updateAllTileUi();
   }
+
+
+  // ------------------------------------------------------------ Sources admin UI
+
+  async function loadLocalRole() {
+    try {
+      const res = await fetch('/axis-cgi/usergroup.cgi', { credentials: credentialsMode(), cache: 'no-store' });
+      if (!res.ok) return;
+      const lines = String(await res.text()).split(/\r?\n/);
+      const groups = (lines[1] || '').toLowerCase().split(/[\s,]+/).filter(Boolean);
+      state.localRole = {
+        admin: groups.includes('admin'),
+        operator: groups.includes('admin') || groups.includes('operator'),
+        viewer: true,
+      };
+    } catch (e) { /* stays non-admin */ }
+  }
+
+  async function loadSources() {
+    try {
+      const res = await fetch('/local/microvms/sources.cgi', { credentials: credentialsMode(), cache: 'no-store' });
+      state.sourcesAvailable = res.ok;
+      if (!res.ok) { state.sources = []; return; }
+      const data = await res.json();
+      state.sources = Array.isArray(data?.sources) ? data.sources : [];
+    } catch (e) { state.sources = []; state.sourcesAvailable = false; }
+  }
+
+  function sourceErrorText(err) {
+    const code = err?.error || err?.message || 'failed';
+    const key = `sources.error.${code}`;
+    const text = t(key);
+    return text === key ? t('sources.error.failed', { msg: code }) : text;
+  }
+
+  function renderSources() {
+    const section = $('sourcesSetting');
+    const box = $('sourcesList');
+    if (!section || !box) return;
+    section.classList.toggle('hidden', !(state.localRole.admin && state.sourcesAvailable));
+    if (!(state.localRole.admin && state.sourcesAvailable)) return;
+    box.replaceChildren();
+    if (!state.sources.length) {
+      const empty = document.createElement('p');
+      empty.className = 'muted';
+      empty.textContent = t('sources.none');
+      box.appendChild(empty);
+      return;
+    }
+    for (const src of state.sources) {
+      const row = document.createElement('div');
+      row.className = 'source-row';
+      const info = document.createElement('div');
+      info.className = 'source-info';
+      const title = document.createElement('strong');
+      title.textContent = src.name;
+      info.appendChild(title);
+      const detail = document.createElement('span');
+      detail.className = 'muted';
+      const stateText = src.online === true ? t('sources.online')
+        : src.online === false ? t('sources.offline') : t('sources.unknown');
+      const parts = [src.url, src.model, src.firmware ? `AXIS OS ${src.firmware}` : '', stateText,
+        src.lastError ? `${t('sources.lastError')}: ${src.lastError}` : '',
+        src.ntpConfigured ? t('sources.ntp') : t('sources.ntpMissing')];
+      detail.textContent = parts.filter(Boolean).join(' · ');
+      info.appendChild(detail);
+      row.appendChild(info);
+      const test = document.createElement('button');
+      test.type = 'button';
+      test.className = 'pill';
+      test.textContent = t('sources.test');
+      test.addEventListener('click', () => sourceEdit({ op: 'test', id: src.id }, 'sources.tested'));
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'pill';
+      remove.textContent = t('sources.remove');
+      remove.addEventListener('click', () => {
+        if (window.confirm?.(t('sources.confirmRemove', { name: src.name }))) {
+          sourceEdit({ op: 'delete', id: src.id }, 'sources.removed');
+        }
+      });
+      row.appendChild(test);
+      row.appendChild(remove);
+      box.appendChild(row);
+    }
+  }
+
+  async function sourceEdit(fields, okKey) {
+    const status = $('sourceStatus');
+    if (status) status.textContent = t('sources.saving');
+    try {
+      const res = await fetch('/local/microvms/sources-edit.cgi', {
+        method: 'POST',
+        credentials: credentialsMode(),
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'microvms' },
+        body: new URLSearchParams(fields).toString(),
+      });
+      let data = {};
+      try { data = await res.json(); } catch (e) { /* not JSON */ }
+      if (!res.ok) throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { error: data?.error, status: res.status });
+      if (status) status.textContent = t(okKey);
+      toast(t(okKey));
+      await loadSources();
+      await Promise.all([
+        loadChannels(),
+        loadAllStreamProfiles(),
+        loadResolutions(),
+        ...state.sources.map((src) => loadResolutions(src.id)),
+      ]);
+      for (const tile of state.tiles) renderTileMenu(tile);
+      renderSources();
+      document.dispatchEvent(new CustomEvent('microvms:sources'));
+      refreshRecordings();
+      refreshActiveRecording();
+    } catch (err) {
+      if (status) status.textContent = sourceErrorText(err);
+      toast(sourceErrorText(err), true);
+    }
+  }
+
+  $('sourceForm')?.addEventListener('submit', (ev) => {
+    ev?.preventDefault?.();
+    const name = $('sourceName')?.value.trim() || '';
+    const url = $('sourceUrl')?.value.trim() || '';
+    const rootUser = $('sourceRootUser')?.value.trim() || 'root';
+    const rootPassword = $('sourceRootPassword')?.value || '';
+    if (!name || !url || !rootUser || !rootPassword) {
+      $('sourceStatus').textContent = t('sources.error.invalid');
+      return;
+    }
+    sourceEdit({ op: 'create', name, url, root_user: rootUser, root_password: rootPassword }, 'sources.created')
+      .then(() => { $('sourceForm')?.reset?.(); });
+  });
 
   // ------------------------------------------------------------ Wiring
 
@@ -4082,13 +4459,15 @@
   async function takeSnapshot(tile = activeTile()) {
     if (tile.channel == null) return;
     if (tile.mode === 'live' && tile.pendingSeek == null && tile.streamStatus === 'playing') {
-      const p = new URLSearchParams({ camera: String(tile.channel) });
+      const info = channelInfo(tile.channel);
+      const p = new URLSearchParams({ camera: String(info.camera) });
       if (tile.resolution) p.set('resolution', tile.resolution);
-      const suffix = multiChannel() ? `_ch${tile.channel}` : '';
-      const name = `${hostLabel()}_snapshot${suffix}_${fmtStamp(nowCamera())}.jpg`;
+      const suffix = (multiChannel() || info.source !== 'local') ? `_ch${info.camera}` : '';
+      const label = info.source === 'local' ? hostLabel() : (sourceNameOf(info.source) || hostLabel()).replace(/[^\w.-]+/g, '_');
+      const name = `${label}_snapshot${suffix}_${fmtStamp(nowCamera())}.jpg`;
       try {
         // Through the page, so the diagnostics count this download (ADR 0028).
-        await downloadCameraFile(`/axis-cgi/jpg/image.cgi?${p}`, name);
+        await downloadCameraFile(`/axis-cgi/jpg/image.cgi?${p}`, name, { source: info.source });
       } catch (e) {
         toast(t('ctl.snapshot.failed', { msg: e.message }), true);
       }
@@ -4608,6 +4987,22 @@
     access: () => accessReady,     // Promise: 'user' | 'anonymous'
     credentials: () => credentialsMode(),
     tiles: () => state.tiles.map((tile) => ({ index: tile.id, channel: tile.channel, visible: tile.visible })),
+    channelInfo: (channel) => channelInfo(channel),
+    channelId: (sourceId, camera) => channelId(sourceId, camera),
+    sourceFetch: (sourceId, url, opts) => sourceFetch(sourceId, url, opts),
+    sourceOfChannel: (channel) => sourceOfChannel(channel),
+    sources: () => state.sources.slice(),
+    localRole: () => state.localRole,
+    reloadSources: async () => {
+      await loadSources();
+      await loadChannels();
+      await loadAllStreamProfiles();
+      await loadResolutions();
+      renderSources();
+      for (const tile of state.tiles) renderTileMenu(tile);
+      refreshRecordings();
+      refreshActiveRecording();
+    },
   };
 
   function saveSessionSnapshot() {
@@ -4649,7 +5044,11 @@
     loadDeviceInfo().then(checkClock);
     setInterval(checkClock, CLOCK_CHECK_EVERY);
     loadStorage();
-    await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions(), loadAudioSupport()]);
+    await Promise.all([loadLocalRole(), loadSources()]);
+    renderSources();
+    document.dispatchEvent(new CustomEvent('microvms:sources'));
+    await Promise.all([loadChannels(), loadAllStreamProfiles(), loadResolutions(), loadAudioSupport(),
+      ...state.sources.map((src) => loadResolutions(src.id))]);
     if (session && Array.isArray(session.channels)) {
       session.channels.forEach((camera, index) => {
         const tile = state.tiles[index];

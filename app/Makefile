@@ -5,13 +5,13 @@
 # camera service is the app's main process (ADR 0032); its store logic is
 # tested on the host with `make -C tests/service`.
 PROG = microvms
-SRCS = service/main.c service/store.c
+SRCS = service/main.c service/store.c service/sources.c service/ntp.c
 CFLAGS += -std=gnu11 -Wall -Wextra -Werror -O2
-LDLIBS += -lfcgi -lpthread
+LDLIBS += -lfcgi -lcurl -lpthread
 
 all: $(PROG)
 
-$(PROG): $(SRCS) service/store.h
+$(PROG): $(SRCS) service/store.h service/sources.h service/ntp.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(SRCS) $(LDLIBS)
 
 clean:

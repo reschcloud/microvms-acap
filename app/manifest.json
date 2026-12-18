@@ -31,6 +31,26 @@
                     "type": "fastCgi",
                     "name": "bookmarks-edit.cgi",
                     "access": "operator"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "sources.cgi",
+                    "access": "viewer"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "sources-edit.cgi",
+                    "access": "admin"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "vapix.cgi",
+                    "access": "viewer"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "stream-token.cgi",
+                    "access": "viewer"
                 }
             ]
         }

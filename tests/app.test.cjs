@@ -206,7 +206,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
     I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : ''), lang: 'de' },
     mediaStreamLibrary: {
       Html5VideoPipeline: class {
-        constructor(opts) { this.parameters = opts.rtsp.parameters; this.rtsp = { play() {} }; this.ready = Promise.resolve(); }
+        constructor(opts) { this.opts = opts; this.parameters = opts.rtsp.parameters; this.rtsp = { play() {} }; this.ready = Promise.resolve(); }
         insertAfter(at, tube) { this.tap = tube.handler; }
         close() {}
       },
@@ -2855,6 +2855,53 @@ test('a login through a protected usergroup.cgi counts', async () => {
   app.route(anonymousCamera({ anonymousCan: [], loggedIn: true }));
   await app.login();
   assert.equal(app.reloads.length, 1);
+});
+
+test('an external source adds its channels and streams directly to the camera', async () => {
+  const SRC_ID = 's_0123456789abcdef';
+  const app = await browser({ route: (url) => {
+    if (url.pathname.endsWith('/sources.cgi')) {
+      return JSON.stringify({ sources: [{
+        id: SRC_ID, name: 'Einfahrt', url: 'https://192.0.2.20', channels: 1,
+        capabilities: 31, online: true, ntpConfigured: true,
+      }] });
+    }
+    if (url.pathname === '/local/microvms/vapix.cgi') {
+      const remote = new URL(url.searchParams.get('url'), 'https://camera.invalid');
+      if (remote.pathname.endsWith('/param.cgi')) {
+        const group = remote.searchParams.get('group');
+        if (group === 'Properties.Image.NbrOfViews') return 'root.Properties.Image.NbrOfViews=1';
+        if (group === 'Image') return 'root.Image.I0.Name=Hof';
+      }
+      if (remote.pathname.endsWith('/streamprofile.cgi')) return JSON.stringify({ data: { streamProfile: [] } });
+      if (remote.pathname.endsWith('/record/list.cgi')) return recordings(0);
+    }
+  } });
+  const extId = app.win.MicroVms.channelId(SRC_ID, 1);
+  assert.equal(extId, 10001);
+  assert.equal(app.state.channels.length, 2);
+  assert.equal(app.win.MicroVms.channelName(extId), 'Einfahrt · Hof');
+  const info = app.win.MicroVms.channelInfo(extId);
+  assert.equal(info.source, SRC_ID);
+  assert.equal(info.camera, 1);
+  assert.equal(info.name, 'Hof');
+  assert.equal(info.sourceName, 'Einfahrt');
+  const tile = app.activeTile();
+  tile.channel = extId;
+  tile.profile = 'auto';
+  tile.resolution = '';
+  app.goLive(true, tile);
+  const ws = tile.pipeline.opts.ws;
+  assert.equal(ws.uri, 'wss://192.0.2.20/rtsp-over-websocket');
+  assert.equal(ws.tokenUri, `/local/microvms/stream-token.cgi?source=${SRC_ID}`);
+  assert.equal(tile.pipeline.opts.rtsp.hostname, '192.0.2.20');
+  assert.ok(tile.pipeline.parameters.some((p) => p === 'camera=1'));
+
+  app.requests.length = 0;
+  await app.loadChannels();
+  assert.ok(app.requests.some((u) => u.pathname === '/local/microvms/vapix.cgi'
+    && u.searchParams.get('source') === SRC_ID
+    && u.searchParams.get('url').startsWith('/axis-cgi/param.cgi')));
 });
 
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------

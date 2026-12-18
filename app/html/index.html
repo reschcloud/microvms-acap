@@ -547,9 +547,26 @@
           <button type="button" data-lang="en">English</button>
         </div>
       </section>
+      <section id="sourcesSetting" class="setting hidden">
+        <div class="setting-title" data-i18n="sources.label">Externe Kameras</div>
+        <div id="sourcesList" class="sources-list"></div>
+        <form id="sourceForm" class="source-form">
+          <input id="sourceName" maxlength="64" autocomplete="off" data-i18n-placeholder="sources.name" placeholder="Name">
+          <input id="sourceUrl" maxlength="256" autocomplete="off" data-i18n-placeholder="sources.url" placeholder="https://…">
+          <div class="row">
+            <input id="sourceRootUser" maxlength="64" autocomplete="username" value="root" data-i18n-placeholder="sources.rootUser">
+            <input id="sourceRootPassword" type="password" maxlength="128" autocomplete="current-password" data-i18n-placeholder="sources.rootPassword">
+          </div>
+          <button id="btnSourceAdd" class="pill accent" type="submit" data-i18n="sources.add">Hinzufügen</button>
+        </form>
+        <p class="muted" data-i18n="sources.hint"></p>
+        <span id="sourceStatus" class="muted" role="status"></span>
+      </section>
       <section id="markerRecordSetting" class="setting hidden">
         <div class="setting-title" data-i18n="marker.record.label">Aufnahme bei Live-Markierung</div>
-        <select id="markerRecord" data-i18n-title="marker.record.label">
+        <div class="row">
+          <select id="markerRecordSource" data-i18n-title="marker.record.source"></select>
+          <select id="markerRecord" data-i18n-title="marker.record.label">
           <option value="0" data-i18n="marker.record.none">Keine</option>
           <option value="30" data-i18n="marker.record.sec30">30 Sekunden</option>
           <option value="60" data-i18n="marker.record.min1">1 Minute</option>
@@ -558,7 +575,8 @@
           <option value="600" data-i18n="marker.record.min10">10 Minuten</option>
           <option value="1800" data-i18n="marker.record.min30">30 Minuten</option>
           <option value="3600" data-i18n="marker.record.min60">60 Minuten</option>
-        </select>
+          </select>
+        </div>
         <p class="muted" data-i18n="marker.record.hint"></p>
         <span id="markerRecordStatus" class="muted" role="status"></span>
       </section>

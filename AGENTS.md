@@ -63,10 +63,21 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
   `microvms:mode` and `microvms:channel`. `app.js` draws the markers on the timeline;
   `markers.js` owns their data, the marker bar, search and the recording rule (ADR
   0034/0035).
-- `app/service/` is the main program `microvms` (ADR 0032): FastCGI for
-  `bookmarks.cgi` (viewer) and `bookmarks-edit.cgi` (operator), the marker store in
-  `localdata/bookmarks.json`, and supervision of `microvms-stats`. `store.c` is plain libc
-  and host-tested; keep platform code in `main.c`.
+- `app/service/` is the main program `microvms` (ADR 0032, ADR 0038): FastCGI for
+  markers (`bookmarks.cgi` viewer, `bookmarks-edit.cgi` operator), external camera
+  management (`sources.cgi` viewer, `sources-edit.cgi` admin, `vapix.cgi` role-checked
+  whitelist proxy, `stream-token.cgi` viewer), the marker store in
+  `localdata/bookmarks.json`, the source/secret store in `localdata/sources.json`, an
+  SNTP server on UDP 123 for external cameras, and supervision of `microvms-stats`.
+  `store.c`, `sources.c` and `ntp.c` are plain libc/POSIX and host-tested; keep curl and
+  FastCGI platform code in `main.c`.
+- External sources (ADR 0038): max 8 sources, AXIS OS 11.11+, at most 6 visible streams.
+  Live/playback streams go directly from the browser to the external camera (hub only
+  issues `rtspwssession` tokens); VAPIX control and file downloads/export go through the
+  hub proxy. Credentials never reach the browser; the root password is used once to
+  create the remote `microvms` account and never stored. Markers for external channels
+  live only in the hub store (`source` field, schema v2); recording rules on a remote
+  camera use the same SOAP/virtual-input flow through the proxy.
 - `app/microvms-stats` writes the camera load to `/tmp/microvms/stats.json` every 3 s
   (RAM only). Keep it POSIX `sh` with builtins only.
 - `app/html/stats.json` is a symlink to `/tmp/microvms/stats.json`; the Diagnostics view
@@ -102,8 +113,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
 
 - `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX,
   playback/export logic and `markers.js`.
-- `make -C tests/service` builds and runs the store tests with the host C compiler (with
-  ASan/UBSan where available).
+- `make -C tests/service` builds and runs the marker store, source store and NTP packet
+  tests with the host C compiler (with ASan/UBSan where available).
 - A static preview needs mocked API responses; it does not verify streaming or export.
   Playback/export checks need a camera with recordings on configured SD/NAS storage.
 - Camera smoke test: install/start the app and check storage, live view, archive jump,

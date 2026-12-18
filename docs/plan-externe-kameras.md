@@ -1,7 +1,17 @@
 # Plan: Einbindung externer Kameras
 
-**Status:** Plan/Entwurf (2026-12-18), noch keine Umsetzung. Dieser Plan führt die
-Perspektive „Mehrkamera (Hub)“ aus
+**Status:** In Umsetzung (2026-12-18), siehe ADR 0038. Die offenen Punkte aus
+Abschnitt 4 sind entschieden: nur AXIS OS 11.11+, maximal 8 Quellen und 6
+Streams, Medienströme direkt vom Browser zur Kamera (nicht über den Hub),
+Rechte wie lokal, Remote-Konto beim Anlegen mit einmaligen Root-Zugangsdaten
+erzeugen, Aufnahme bei Live-Markierung auch extern, Markierungen nur lokal im
+Hub, Hub als primärer NTP-Server mit Verschiebung des bestehenden NTP-Servers
+auf sekundär. Umgesetzt sind Quellen-/Secret-Speicher, VAPIX-Proxy,
+Konto-Einrichtung, NTP-Konfiguration und SNTP-Server, direkte Streams mit
+Token, Quellen-Fassade und Quellenverwaltung, Kanäle/Timeline/Export/PTZ/
+Markierungen pro Quelle. Offen bleiben Kameratest, TLS-Pinning,
+verschlüsselter Konfigurations-Export und optionale Gruppenfreigabe pro Quelle.
+Dieser Plan führt die Perspektive „Mehrkamera (Hub)“ aus
 [`plan-umbau-lesezeichen-mehrkamera.md`](plan-umbau-lesezeichen-mehrkamera.md)
 (Abschnitt 8) fort.
 

@@ -32,7 +32,7 @@ static void test_create_sorted_and_json(void) {
     store_to_json(&s, &b);
     CHECK(strstr(b.data, "\"text\":\"Tür \\\"auf\\\"\"") != NULL);
     CHECK(strstr(b.data, "\"createdBy\":\"op\"") != NULL);
-    CHECK(strstr(b.data, "\"version\":1") != NULL);
+    CHECK(strstr(b.data, "\"version\":2") != NULL);
 
     /* Round trip through the parser. */
     store back;
@@ -40,6 +40,7 @@ static void test_create_sorted_and_json(void) {
     CHECK(store_parse(&back, b.data, b.len) == STORE_OK);
     CHECK(back.count == 2);
     CHECK(!strcmp(back.items[0].text, "Tür \"auf\"") && back.items[0].channel == 2);
+    CHECK(!strcmp(back.items[0].source, "local"));
     CHECK(!strcmp(back.items[1].created_by, "op"));
     sbuf_free(&b);
     store_free(&back);
@@ -110,7 +111,7 @@ static void test_parse_rejects(void) {
     store_create(&s, "0000000000000009", 1, T, "keep", NULL, T, NULL);
     const char *bad[] = {
         "", "[]", "{", "{\"version\":1,\"bookmarks\":[}",
-        "{\"version\":2,\"bookmarks\":[]}",                         /* newer schema */
+        "{\"version\":3,\"bookmarks\":[]}",                         /* newer schema */
         "{\"bookmarks\":[]}",                                       /* no version */
         "{\"version\":1,\"bookmarks\":[{\"id\":\"x\"}]}",
         "{\"version\":1,\"bookmarks\":[]} trailing",
@@ -123,11 +124,18 @@ static void test_parse_rejects(void) {
     /* A failed parse leaves the store untouched. */
     CHECK(s.count == 1 && !strcmp(s.items[0].text, "keep"));
 
-    const char *good = "{\"future\":{\"a\":[1,true,null]},\"version\":1,\"bookmarks\":["
-                       "{\"id\":\"0000000000000001\",\"channel\":3,\"time\":1790000000000,"
+    const char *good = "{\"future\":{\"a\":[1,true,null]},\"version\":2,\"bookmarks\":["
+                       "{\"id\":\"0000000000000001\",\"source\":\"s_0123456789abcdef\",\"channel\":3,\"time\":1790000000000,"
                        "\"text\":\"\\u00e4\\ud83d\\ude00\",\"extra\":[1,2]}]}";
     CHECK(store_parse(&s, good, strlen(good)) == STORE_OK);
-    CHECK(s.count == 1 && s.items[0].channel == 3 && !strcmp(s.items[0].text, "ä😀"));
+    CHECK(s.count == 1 && s.items[0].channel == 3 && !strcmp(s.items[0].text, "ä😀")
+          && !strcmp(s.items[0].source, "s_0123456789abcdef"));
+    const char *v1 = "{\"version\":1,\"bookmarks\":[{\"id\":\"0000000000000002\",\"channel\":1,\"time\":1790000000000,\"text\":\"old\"}]}";
+    CHECK(store_parse(&s, v1, strlen(v1)) == STORE_OK);
+    CHECK(s.count == 1 && !strcmp(s.items[0].source, "local"));
+    CHECK(store_create_in(&s, "0000000000000003", "s_0123456789abcdef", 1, T, "x", NULL, T, NULL) == STORE_OK);
+    CHECK(store_prune_source(&s, "local", 1, T + 1) == 1);
+    CHECK(s.count == 1 && !strcmp(s.items[0].source, "s_0123456789abcdef"));
     store_free(&s);
 }
 

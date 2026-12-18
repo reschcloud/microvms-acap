@@ -13,5 +13,7 @@
 data/
 backups/
 
-# Host test binary of the camera service.
+# Host test binaries of the camera service.
 /tests/service/test_store
+/tests/service/test_sources
+/tests/service/test_ntp

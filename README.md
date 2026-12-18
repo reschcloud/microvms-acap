@@ -1,6 +1,6 @@
 # Micro VMS (`microvms-acap`) – ACAP für Axis-Kameras
 
-Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Timeline, Export, PTZ und Markierungen, ohne eigenen Server und ohne Zusatzsoftware. Kein offizielles Produkt von Axis Communications.
+Ein kleines VMS direkt in der Weboberfläche der Kamera: Livebild, Archiv mit Timeline, Export, PTZ und Markierungen, ohne eigenen Server und ohne Zusatzsoftware. Bis zu acht externe Axis-Kameras (AXIS OS 11.11+) lassen sich über den Hub einbinden. Kein offizielles Produkt von Axis Communications.
 
 ![Live-Ansicht im 2er-Raster mit Bedienleiste und Timeline](docs/screenshots/live-2er-raster.png)
 
@@ -70,6 +70,7 @@ Zurück auf eine ältere Version: das vorherige `.eap` genauso hochladen.
   - USB-Joystick oder Gamepad (z. B. Axis TU9001/TU9002) steuert die aktivierte Kachel: Stock schwenkt, Drehgriff (oder rechter Stick bei Standard-Gamepads) zoomt. Der Browser zeigt einen Controller erst nach dem ersten Tastendruck darauf; erkannt wird das erste angeschlossene Gerät.
   - Nur live aktiv; im Archiv bleibt die Sitzung aktiviert (gelb), steuert aber nicht. Bei Fokusverlust und Tabwechsel stoppt jede Bewegung sofort, ein offener Zoomrahmen verschwindet.
 - **Schnappschuss**: live als JPEG über die Kamera-API, im Archiv und in Pause als Frame des sichtbaren Bildes; der Dateiname beginnt mit dem Hostnamen der Kamera und enthält Kanal und Zeitstempel.
+- **Externe Kameras**: Administratoren binden in den Einstellungen bis zu acht weitere Axis-Kameras (AXIS OS 11.11 oder neuer) ein. Die Kanäle erscheinen mit Quellenname im Kachelmenü und lassen sich mit lokalen Kanälen mischen; höchstens sechs Kacheln streamen gleichzeitig. Live- und Wiedergabeströme verbinden den Browser direkt mit der Kamera (der Hub stellt nur ein kurzlebiges WebSocket-Token aus), damit Latenz und Netzwerklast des Hubs klein bleiben. VAPIX-Steuerung, Exportdateien und Schnappschüsse laufen über den Hub; Zugangsdaten bleiben dort. Markierungen für externe Kanäle liegen im Hub, die Aufnahme-Regel bei Live-Markierungen kann pro Kamera eingerichtet werden.
 - **Einstellungen** (Regler-Symbol oben rechts, anheftbar): Darstellung (automatisch, hell, dunkel), Sprache (Deutsch/English, sonst nach Browsersprache), Gerät (Modell und Hostname; Seriennummer, Firmware, Adressen und Uhrzeit-Abweichung erst mit eingeschalteter Diagnose), Tastatur und Bedienung, Diagnose, Version. Ist auf GitHub eine neuere Version veröffentlicht, zeigt ein Punkt am Regler-Symbol und ein Hinweis unten im Blatt darauf (höchstens eine Abfrage pro Tag; ohne Internet bleibt es still, installiert wird weiter über Axis Apps).
 - **Diagnose** (in den Einstellungen): pro Kachel Auflösung, Bildrate, Codec mit H.264-Profil, Bitrate, Stream-Profil und Tonformat im Bild. Darunter zeigt ein kleines Schema die Kamera mit Temperatur, CPU, RAM und Load (CPU und RAM als Verlauf über 3 Minuten), eine nach unten laufende Verbindung zum Browser mit Ping und eingehender Bitrate und eine zweite, seitlich ins Netzwerk abzweigende Verbindung, deren Striche den verbleibenden ausgehenden Verkehr nach Abzug der Kachel-Streams zeigen und die am Netzwerk-Symbol endet. Der gesamte ausgehende Verkehr der Kamera steht mittig am unteren Rand des Kamera-Kastens. Eingehende Bitrate und gesamter ausgehender Verkehr sind Mittel der letzten 15 Sekunden. Die eingehende Bitrate umfasst die Streams der sichtbaren Kacheln und die Datei-Downloads von der Kamera (Exporte, Schnappschüsse). Sie laufen durch die Seite, damit ihre Bytes mitzählen; ein Export wird dafür im Seitenspeicher zusammengesetzt, bevor der Browser ihn als Datei speichert. Beide Verbindungen sind grün; ihre Laufgeschwindigkeit folgt dem gleitenden Mittelwert der letzten 60 Sekunden (links eingehend, rechts der Rest): ohne Verkehr steht sie, bis 1 Mbit/s läuft sie langsam, zwischen 1 und 20 Mbit/s wird sie linear schneller, darüber bleibt sie schnell; neue Werte werden weich nachgezogen. Der Speicher steht als weitere Zeile im selben Kasten, mit Füllstand, Balken und Schloss (grün bei verschlüsselter, orange bei unverschlüsselter Karte; steckt keine SD-Karte, steht dort ein Hinweis statt Balken). Die Punkte neben Temperatur, CPU, RAM, Load und Speicher sind grün, orange nahe der Grenze oder rot darüber; fehlt ein Wert, bleiben sie grau. Ein Ping über 250 ms zeigt ein Warnsymbol am Einstellungs-Symbol, am Diagnose-Schalter und an der Ping-Anzeige. Diese Werte liest der App-Prozess alle 3 s aus `/proc` und hält sie im RAM (`/tmp/microvms/stats.json`, verlinkt als `html/stats.json`).
 - **Vollbild**: Topbar und Einstellungen verschwinden, die Bedienung blendet nach 2,5 s Ruhe aus und kommt bei Bewegung, Tippen oder Taste zurück; ✕ oben rechts oder `Esc` beendet.
@@ -109,6 +110,7 @@ Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die
 | PTZ | `/axis-cgi/com/ptz.cgi`, Rechte: `/axis-cgi/usergroup.cgi`, `param.cgi?…Properties.PTZ.PTZ` |
 | Netzstatus | `ping.txt` (statisch, HTTP-Rundlauf), `pipeline.bitrate` der media-stream-library |
 | Markierungen | `/local/microvms/bookmarks.cgi` (lesen, Betrachter), `bookmarks-edit.cgi` (ändern, Bediener) |
+| Externe Kameras | `/local/microvms/sources.cgi` (Betrachter), `sources-edit.cgi` (Admin), `vapix.cgi` (Whitelist-Proxy), `stream-token.cgi` (Betrachter); Medienströme direkt vom Browser zur Kamera |
 | Aufnahme bei Markierung | `/vapix/services` (Aktionsregeln, Administrator), `/axis-cgi/virtualinput/activate.cgi` |
 
 Das Streaming nutzt Axis' MIT-lizenzierte [media-stream-library-js](https://github.com/AxisCommunications/media-stream-library-js) (v13.3.3, im Paket enthalten unter `html/vendor/`).
@@ -134,6 +136,16 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   mit den Rechten des Benutzers neu.
 - **PTZ:** Der PTZ-Knopf erscheint nur mit PTZ-Rechten (Gruppe `ptz` oder Admin) und auf
   Kanälen, die PTZ anbieten.
+- **Externe Kameras:** Als Administrator in den Einstellungen unter *Externe Kameras*
+  Name, URL und einmalig die Root-Zugangsdaten der Kamera angeben. Der Hub prüft AXIS OS
+  ab 11.11, legt auf der Kamera ein eigenes Konto `microvms` an (Passwort bleibt im Hub,
+  wird nicht wieder angezeigt), richtet den Hub als primären NTP-Server ein und
+  verschiebt einen bestehenden primären NTP-Server auf sekundär. Dafür muss der Hub-Dienst
+  UDP 123 binden können. Das Root-Passwort wird nicht gespeichert. Der Browser muss die
+  externe Kamera direkt erreichen und (bei HTTPS) ihrem Zertifikat vertrauen, weil
+  Live/Wiedergabe direkt dorthin streamen. Maximal 8 Quellen, 6 sichtbare Streams;
+  Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt das Konto auf der
+  fernen Kamera bestehen; Zugangsdaten liegen in `localdata/sources.json` (0600).
 - **Darstellung und Sprache:** automatisch/hell/dunkel und Deutsch/English in den
   Einstellungen; ohne Auswahl folgt die App dem System bzw. der Browsersprache.
 - **Diagnose:** optional in den Einstellungen; sie liest Kamera-Auslastung und
@@ -213,6 +225,7 @@ Für ein bereits vorhandenes Tag ohne Release: Actions → **Release** →
 9. Als Betrachter prüfen, dass Livebild und Timeline weiterhin nutzbar sind, auch wenn der Speicherstatus nicht gelesen werden darf. Nach einem Kameraneustart Livebild, laufende Aufnahme und alte Aufnahmen erneut prüfen.
 10. Markierungen: Als Bediener live `B` drücken; die Markierung erscheint sofort, Notiz eintragen und speichern. Mit Administrator in den Einstellungen „Aufnahme bei Live-Markierung“ auf 1 Minute stellen, live markieren und prüfen, dass eine Aufnahme mit Vorlauf in der Timeline erscheint und von selbst endet, auch wenn der Browser geschlossen wird. Im Archiv `B` drücken, den Abspielkopf verschieben (der Entwurf bleibt stehen), speichern. Vor/Zurück und Suche prüfen. Als Betrachter: Markierungen sichtbar, Fahne ausgegraut. App aktualisieren: Markierungen bleiben.
 11. Anonymes Betrachten in AXIS OS erlauben und die App in einem privaten Fenster ohne Anmeldung öffnen: Es darf kein Login-Dialog erscheinen. Livebild, Mehrfachansicht und Schnappschuss funktionieren; Archiv und Export erscheinen genau dann, wenn die Kamera-Oberfläche die Aufzeichnungen ebenfalls ohne Login zeigt. **Anmelden** wählen und abbrechen: Die App bleibt anonym. Erneut wählen und anmelden: Die App lädt neu, der Knopf ist weg. Im angemeldeten Fenster über *Apps → Öffnen* muss die App sofort vollständig erscheinen.
+12. Externe Kamera (AXIS OS 11.11+): Als Admin in den Einstellungen Name, `https://…` und einmalig die Root-Zugangsdaten angeben. Prüfen, dass auf der fernen Kamera das Konto `microvms` mit Admin-/Operator-/Viewer-/PTZ-Rechten entsteht, die NTP-Einstellungen den Hub als primären und einen früheren NTP-Server als sekundären Eintrag zeigen und das Root-Passwort danach in der App nicht mehr steht. Kanal im Kachelmenü wählen: Livebild, Wiedergabe, Ton, PTZ, Schnappschuss, Timeline/Export und Markierung (inkl. Aufnahme-Regel) prüfen; im Browser-Netzwerkmeter muss der Stream direkt zur fernen Kamera gehen (Hub nur `vapix.cgi`/`stream-token.cgi`). Falsches Passwort, falsche Firmware (< 11.11), offline geschaltete Kamera und Entfernen der Quelle prüfen; lokale Kacheln laufen dabei weiter. Browser ohne Zertifikatsvertrauen zur fernen Kamera muss den Verbindungsfehler verständlich zeigen.
 
 ### Projektstruktur
 
@@ -230,11 +243,11 @@ microvms-acap/
 │   └── release-notes/       # vX.Y.Z.md je Release
 ├── tests/
 │   ├── app.test.cjs         # Browser-Logik mit gemockter Kamera
-│   └── service/             # Host-Tests des Markierungsspeichers
+│   └── service/             # Host-Tests von Markierungs-/Quellenspeicher und NTP
 └── app/
-    ├── manifest.json        # schemaVersion 2.2.0, FastCGI-Einträge für die Markierungen
-    ├── Makefile             # baut den Kamera-Dienst (acap-build)
-    ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher (C)
+    ├── manifest.json        # schemaVersion 2.2.0, FastCGI-Einträge für Markierungen und externe Kameras
+    ├── Makefile             # baut den Kamera-Dienst (acap-build, libcurl für den VAPIX-Proxy)
+    ├── service/             # Kamera-Dienst: FastCGI, Markierungsspeicher, Quellen/NTP (C)
     ├── microvms-stats       # Auslastung für die Diagnose (vom Dienst gestartet)
     ├── LICENSE              # EUPL-1.2 (wird ins .eap gepackt; Kopie im Wurzelverzeichnis)
     └── html/
@@ -254,4 +267,4 @@ microvms-acap/
 Micro VMS steht unter der [European Union Public Licence v. 1.2](LICENSE) (`EUPL-1.2`). Wer die App verändert und die veränderte Fassung weitergibt, muss sie unter derselben Lizenz veröffentlichen. Die Lizenz ist mit der MIT-Lizenz der mitgelieferten Bibliothek kompatibel. Frühere Releases bis 0.7.3 stehen unter der AGPL-3.0-only; ab 0.7.4 gilt die EUPL-1.2.
 
 Die mitgelieferte [media-stream-library](app/html/vendor/media-stream-library.LICENSE.txt) von Axis Communications AB steht unter der MIT-Lizenz; ihre Lizenzdatei bleibt im Paket (`html/vendor/media-stream-library.LICENSE.txt`). Alle mitgelieferten fremden Komponenten und ihre Lizenzen stehen in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Weitere fremde Komponenten enthält das `.eap` nicht: Die Oberfläche, `mkvconcat.js`, der Kamera-Dienst `microvms` und `microvms-stats` sind eigene Dateien, die Icons sind eigene Zeichnungen. Der Dienst nutzt die FastCGI-Bibliothek (`libfcgi`) der Kamera-Firmware; sie ist nicht im Paket enthalten. Das Build-Image der ACAP Native SDK wird nur zum Bauen verwendet und nicht mitgeliefert.
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Weitere fremde Komponenten enthält das `.eap` nicht: Die Oberfläche, `mkvconcat.js`, der Kamera-Dienst `microvms` und `microvms-stats` sind eigene Dateien, die Icons sind eigene Zeichnungen. Der Dienst nutzt die FastCGI-Bibliothek (`libfcgi`), libcurl und deren Firmware-Bibliotheken; sie sind nicht im Paket enthalten. Das Build-Image der ACAP Native SDK wird nur zum Bauen verwendet und nicht mitgeliefert.

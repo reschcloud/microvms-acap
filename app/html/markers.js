@@ -25,6 +25,25 @@
   const t = (key, vars) => window.I18N.t(key, vars);
   const credentials = () => ui()?.credentials?.() || 'same-origin';
 
+  function channelInfo(channel) {
+    return ui()?.channelInfo?.(channel) || { source: 'local', camera: Number(channel) || 1 };
+  }
+  function globalChannel(source, camera) {
+    return ui()?.channelId?.(source || 'local', camera) ?? camera;
+  }
+  function sourceFetch(source, url, opts) {
+    if (ui()?.sourceFetch) return ui().sourceFetch(source, url, opts);
+    return fetch(url, { cache: 'no-store', credentials: credentials(), ...opts });
+  }
+  function normalizeMarker(m) {
+    const source = m.source || 'local';
+    return { ...m, source, realChannel: m.channel, channel: globalChannel(source, m.channel) };
+  }
+  function sourceField(fields, source) {
+    if (source && source !== 'local') fields.source = source;
+    return fields;
+  }
+
   const LIST = 'bookmarks.cgi';
   const EDIT = 'bookmarks-edit.cgi';
   const POLL_MS = 30 * 1000;
@@ -71,7 +90,7 @@
   async function reload() {
     try {
       const data = await request(LIST);
-      markers.list = Array.isArray(data.bookmarks) ? data.bookmarks : [];
+      markers.list = Array.isArray(data.bookmarks) ? data.bookmarks.map(normalizeMarker) : [];
       markers.available = true;
     } catch (e) {
       // Older package without the service, or no rights: no marker UI.
@@ -184,16 +203,17 @@
     if (!markers.canEdit) return;
     const channel = activeChannel();
     if (channel == null) return;
+    const info = channelInfo(channel);
     const time = ui().displayedTime();
     if (!isLive()) {
-      openMarker({ draft: { time, channel } }, { focus: true });
+      openMarker({ draft: { time, channel, source: info.source, camera: info.camera } }, { focus: true });
       return;
     }
     // Live: the recording comes first, the marker is written right after.
     triggerRecording(channel);
     try {
-      const { bookmark } = await edit({ op: 'create', channel, time, text: '' });
-      markers.list.push(bookmark);
+      const { bookmark } = await edit(sourceField({ op: 'create', channel: info.camera, time, text: '' }, info.source));
+      markers.list.push(normalizeMarker(bookmark));
       openMarker({ id: bookmark.id }, { focus: true });
       toast(t('marker.set'));
     } catch (err) { toast(errorText(err), true); }
@@ -205,12 +225,15 @@
     const text = $('markerText').value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, TEXT_MAX);
     try {
       if (open.draft) {
-        const { bookmark } = await edit({ op: 'create', channel: open.draft.channel, time: open.draft.time, text });
-        markers.list.push(bookmark);
+        const info = channelInfo(open.draft.channel);
+        const { bookmark } = await edit(sourceField({
+          op: 'create', channel: info.camera, time: open.draft.time, text,
+        }, info.source));
+        markers.list.push(normalizeMarker(bookmark));
         toast(t('marker.saved'));
       } else {
         const { bookmark } = await edit({ op: 'update', id: open.id, text });
-        markers.list = markers.list.map((m) => (m.id === bookmark.id ? bookmark : m));
+        markers.list = markers.list.map((m) => (m.id === bookmark.id ? normalizeMarker(bookmark) : m));
         toast(t('marker.saved'));
       }
       closeBar();
@@ -290,7 +313,10 @@
     let removed = 0;
     for (const [channel, before] of oldest) {
       if (!markers.list.some((m) => m.channel === channel && m.time < before)) continue;
-      try { removed += (await edit({ op: 'prune', channel, before })).removed || 0; } catch (e) { return; }
+      const info = channelInfo(channel);
+      try {
+        removed += (await edit(sourceField({ op: 'prune', channel: info.camera, before }, info.source))).removed || 0;
+      } catch (e) { return; }
     }
     if (removed) await reload();
   }
@@ -299,12 +325,13 @@
 
   /** Pulses the channel's virtual input; the admin's action rule records. */
   async function triggerRecording(channel) {
-    const port = portFor(channel);
+    const info = channelInfo(channel);
+    const port = portFor(info.camera);
     if (port < 1) return;
     const q = `schemaversion=1&port=${port}`;
     try {
-      await fetch(`/axis-cgi/virtualinput/activate.cgi?${q}`, { cache: 'no-store', credentials: credentials() });
-      await fetch(`/axis-cgi/virtualinput/deactivate.cgi?${q}`, { cache: 'no-store', credentials: credentials() });
+      await sourceFetch(info.source, `/axis-cgi/virtualinput/activate.cgi?${q}`, {});
+      await sourceFetch(info.source, `/axis-cgi/virtualinput/deactivate.cgi?${q}`, {});
     } catch (e) { /* the marker is written anyway */ }
   }
 
@@ -312,9 +339,9 @@
     + 'xmlns:wsnt="http://docs.oasis-open.org/wsn/b-2" xmlns:tns1="http://www.onvif.org/ver10/topics" '
     + 'xmlns:tnsaxis="http://www.axis.com/2009/event/topics"';
 
-  async function soap(body) {
-    const res = await fetch('/vapix/services', {
-      method: 'POST', cache: 'no-store', credentials: credentials(),
+  async function soap(body, source = 'local') {
+    const res = await sourceFetch(source, '/vapix/services', {
+      method: 'POST',
       headers: { 'Content-Type': 'application/soap+xml; charset=utf-8' },
       body: `<?xml version="1.0" encoding="utf-8"?><soap:Envelope ${SOAP_NS}><soap:Body>${body}</soap:Body></soap:Envelope>`,
     });
@@ -327,10 +354,10 @@
   const ruleName = (channel) => `${RULE_PREFIX} ch${channel}`;
 
   /** The app's own rules and action configurations, found by name. */
-  async function ownRules() {
+  async function ownRules(source = 'local') {
     const [rulesDoc, actionsDoc] = await Promise.all([
-      soap('<aa:GetActionRules/>'),
-      soap('<aa:GetActionConfigurations/>'),
+      soap('<aa:GetActionRules/>', source),
+      soap('<aa:GetActionConfigurations/>', source),
     ]);
     const rules = local(rulesDoc, 'ActionRule').map((el) => ({
       id: local(el, 'RuleID')[0]?.textContent.trim(),
@@ -345,11 +372,34 @@
     return { rules, actions };
   }
 
-  async function readRecordingSetting() {
+  function recordSource() {
+    const select = $('markerRecordSource');
+    return select?.value || 'local';
+  }
+
+  function renderRecordSources() {
+    const select = $('markerRecordSource');
+    if (!select || !(markers.isAdmin && markers.available)) return;
+    const previous = select.value || 'local';
+    select.replaceChildren();
+    const add = (value, text) => {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = text;
+      select.appendChild(option);
+      return option;
+    };
+    add('local', t('marker.record.sourceLocal'));
+    for (const src of ui()?.sources?.() || []) add(src.id, src.name);
+    select.value = [...select.children || []].some((o) => o.value === previous) || previous === 'local' ? previous : 'local';
+    select.value = previous === 'local' || (ui()?.sources?.() || []).some((s) => s.id === previous) ? previous : 'local';
+  }
+
+  async function readRecordingSetting(source = recordSource()) {
     const select = $('markerRecord');
     if (!markers.isAdmin || !select) return;
     try {
-      const { actions } = await ownRules();
+      const { actions } = await ownRules(source);
       const post = Number(actions[0]?.params.post_duration);
       select.value = actions.length && post > 0 ? String(Math.round(post / 1000)) : '0';
       $('markerRecordStatus').textContent = '';
@@ -363,38 +413,50 @@
    * pre-buffer and the chosen duration in seconds. 0 removes them. Rules and
    * actions of anyone else are never touched.
    */
-  async function writeRecordingSetting(seconds) {
+  function sourceChannels(source) {
+    const all = ui()?.channels?.() || [1];
+    if (!ui()?.channelInfo) return source === 'local' ? all : [];
+    const out = [];
+    for (const channel of all) {
+      const info = channelInfo(channel);
+      if ((info.source || 'local') === source) out.push(info.camera);
+    }
+    return out;
+  }
+
+  async function writeRecordingSetting(seconds, source = recordSource()) {
     const status = $('markerRecordStatus');
     status.textContent = t('marker.record.saving');
     try {
-      const { rules, actions } = await ownRules();
-      for (const r of rules) await soap(`<aa:RemoveActionRule><aa:RuleID>${r.id}</aa:RuleID></aa:RemoveActionRule>`);
-      for (const a of actions) await soap(`<aa:RemoveActionConfiguration><aa:ConfigurationID>${a.id}</aa:ConfigurationID></aa:RemoveActionConfiguration>`);
+      const { rules, actions } = await ownRules(source);
+      for (const r of rules) await soap(`<aa:RemoveActionRule><aa:RuleID>${r.id}</aa:RuleID></aa:RemoveActionRule>`, source);
+      for (const a of actions) await soap(`<aa:RemoveActionConfiguration><aa:ConfigurationID>${a.id}</aa:ConfigurationID></aa:RemoveActionConfiguration>`, source);
       if (seconds > 0) {
-        for (const channel of ui().channels()) {
+        for (const channel of sourceChannels(source)) {
           const port = portFor(channel);
           if (port < 1) continue;
           const name = ruleName(channel);
+          const storage = source === 'local' ? (ui().recordingDisk?.() || 'SD_DISK') : 'SD_DISK';
           const added = await soap(`<aa:AddActionConfiguration><aa:NewActionConfiguration><aa:Name>${name}</aa:Name>`
             + '<aa:TemplateToken>com.axis.action.fixed.recording.storage</aa:TemplateToken><aa:Parameters>'
             + `<aa:Parameter Name="stream_options" Value="camera=${channel}"/>`
             + `<aa:Parameter Name="pre_duration" Value="${RULE_PRE_MS}"/>`
             + `<aa:Parameter Name="post_duration" Value="${seconds * 1000}"/>`
-            + `<aa:Parameter Name="storage_id" Value="${ui().recordingDisk?.() || 'SD_DISK'}"/>`
-            + '</aa:Parameters></aa:NewActionConfiguration></aa:AddActionConfiguration>');
+            + `<aa:Parameter Name="storage_id" Value="${storage}"/>`
+            + '</aa:Parameters></aa:NewActionConfiguration></aa:AddActionConfiguration>', source);
           const actionId = local(added, 'ConfigurationID')[0]?.textContent.trim();
           if (!actionId) throw new Error('no ConfigurationID');
           await soap(`<aa:AddActionRule><aa:NewActionRule><aa:Name>${name}</aa:Name><aa:Enabled>true</aa:Enabled><aa:StartEvent>`
             + '<wsnt:TopicExpression Dialect="http://www.onvif.org/ver10/tev/topicExpression/ConcreteSet">tns1:Device/tnsaxis:IO/VirtualInput</wsnt:TopicExpression>'
             + '<wsnt:MessageContent Dialect="http://www.onvif.org/ver10/tev/messageContentFilter/ItemFilter">'
             + `boolean(//SimpleItem[@Name="port" and @Value="${port}"]) and boolean(//SimpleItem[@Name="active" and @Value="1"])`
-            + `</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>${actionId}</aa:PrimaryAction></aa:NewActionRule></aa:AddActionRule>`);
+            + `</wsnt:MessageContent></aa:StartEvent><aa:PrimaryAction>${actionId}</aa:PrimaryAction></aa:NewActionRule></aa:AddActionRule>`, source);
         }
       }
       status.textContent = t(seconds > 0 ? 'marker.record.on' : 'marker.record.off');
     } catch (e) {
       status.textContent = t('marker.record.failed', { msg: e.message });
-      readRecordingSetting();
+      readRecordingSetting(source);
     }
   }
 
@@ -417,6 +479,11 @@
   });
   $('markerQuery')?.addEventListener('input', renderSearch);
   $('markerRecord')?.addEventListener('change', (ev) => writeRecordingSetting(Number(ev.target.value) || 0));
+  $('markerRecordSource')?.addEventListener('change', (ev) => readRecordingSetting(ev.target.value || 'local'));
+  document.addEventListener('microvms:sources', () => {
+    renderRecordSources();
+    readRecordingSetting();
+  });
   // A press outside the search popover closes it, like Esc.
   document.addEventListener('pointerdown', (ev) => {
     const search = $('markerSearch');
@@ -443,6 +510,7 @@
     await loadRole();
     await reload();
     $('markerRecordSetting')?.classList.toggle('hidden', !(markers.isAdmin && markers.available));
+    renderRecordSources();
     readRecordingSetting();
     setTimeout(prune, 15000);   // after the recordings and disks are known
     setInterval(() => {

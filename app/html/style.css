@@ -1127,3 +1127,12 @@ body.theater #manualSourceInfo { display: none !important; }
 .marker-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .marker-bar input { min-width: 160px; }
 .marker-bar input { background: var(--surface); }
+
+/* ---------------------------------------------------------------- External sources (ADR 0039) */
+.sources-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.source-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
+.source-info span { overflow-wrap: anywhere; }
+.source-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.source-form .row { display: flex; gap: 6px; }
+.source-form .row input { min-width: 0; flex: 1; }

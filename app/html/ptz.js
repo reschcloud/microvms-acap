@@ -61,9 +61,20 @@
 
   // ------------------------------------------------------------ Requests
 
+  function channelSource(camera) {
+    const info = ui()?.channelInfo?.(camera);
+    return info ? { source: info.source || 'local', camera: info.camera } : { source: 'local', camera };
+  }
+
+  async function sourceFetch(source, url, opts) {
+    if (ui()?.sourceFetch) return ui().sourceFetch(source, url, opts);
+    return fetch(url, { credentials: credentials(), cache: 'no-store', ...opts });
+  }
+
   async function ptzRequest(params, camera = ptz.camera) {
-    const p = new URLSearchParams(Object.assign({ camera: String(camera || 1) }, params));
-    const res = await fetch(`/axis-cgi/com/ptz.cgi?${p}`, { credentials: credentials(), cache: 'no-store' });
+    const info = channelSource(camera);
+    const p = new URLSearchParams(Object.assign({ camera: String(info.camera || 1) }, params));
+    const res = await sourceFetch(info.source, `/axis-cgi/com/ptz.cgi?${p}`, {});
     const text = res.status === 204 ? '' : await res.text();
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     if (/^\s*Error/i.test(text)) throw new Error(text.trim());
@@ -80,6 +91,7 @@
   // ------------------------------------------------------------ Rights
 
   async function deviceHasPtz() {
+    if ((ui()?.sources?.() || []).some((src) => (src.capabilities || 0) & (1 << 3))) return true;
     try {
       const res = await fetch('/axis-cgi/param.cgi?action=list&group=Properties.PTZ.PTZ',
         { credentials: credentials(), cache: 'no-store' });
@@ -137,10 +149,11 @@
   async function loadPresets() {
     const sel = $('ptzPreset');
     sel.innerHTML = '';
-    const camera = ptz.camera;
+    const globalCamera = ptz.camera;
+    const camera = channelSource(globalCamera).camera;
     try {
-      const text = await ptzRequest({ query: 'presetposall' }, camera);
-      if (camera !== ptz.camera) return;
+      const text = await ptzRequest({ query: 'presetposall' }, globalCamera);
+      if (globalCamera !== ptz.camera) return;
       const presets = [];
       // Response may contain several cameras; take the block of ours (or the only one)
       let current = null;

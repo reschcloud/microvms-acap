@@ -120,6 +120,19 @@ int id_valid(const char *id) {
     return n == STORE_ID_LEN;
 }
 
+int store_source_valid(const char *source) {
+    if (!source || !*source) return 0;
+    if (!strcmp(source, "local")) return 1;
+    if (strncmp(source, "s_", 2) != 0) return 0;
+    size_t n = strlen(source);
+    if (n != 18) return 0;
+    for (size_t i = 2; i < n; i++) {
+        char c = source[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return 0;
+    }
+    return 1;
+}
+
 static void copy_user(char *dst, const char *user) {
     dst[0] = '\0';
     if (!user || strlen(user) > STORE_USER_MAX || !text_valid(user)) return;
@@ -187,7 +200,8 @@ marker *store_find(store *s, const char *id) {
 }
 
 static int marker_valid(const marker *m) {
-    return id_valid(m->id) && m->channel >= 1 && m->channel <= STORE_MAX_CHANNEL
+    return id_valid(m->id) && store_source_valid(m->source)
+        && m->channel >= 1 && m->channel <= STORE_MAX_CHANNEL
         && m->time >= STORE_TIME_MIN && m->time <= STORE_TIME_MAX && text_valid(m->text);
 }
 
@@ -210,13 +224,16 @@ static int store_insert(store *s, const marker *m, marker **placed) {
     return STORE_OK;
 }
 
-int store_create(store *s, const char *id, int channel, int64_t time, const char *text,
-                 const char *user, int64_t now, marker **created) {
+int store_create_in(store *s, const char *id, const char *source, int channel, int64_t time,
+                    const char *text, const char *user, int64_t now, marker **created) {
     marker m;
     memset(&m, 0, sizeof m);
     if (!id || !id_valid(id) || !text || !text_valid(text)) return STORE_ERR_INVALID;
+    if (!source || !*source) source = "local";
+    if (!store_source_valid(source)) return STORE_ERR_INVALID;
     if (store_find(s, id)) return STORE_ERR_INVALID;
     strcpy(m.id, id);
+    strcpy(m.source, source);
     m.channel = channel;
     m.time = time;
     strcpy(m.text, text);
@@ -225,6 +242,11 @@ int store_create(store *s, const char *id, int channel, int64_t time, const char
     copy_user(m.updated_by, user);
     if (!marker_valid(&m)) return STORE_ERR_INVALID;
     return store_insert(s, &m, created);
+}
+
+int store_create(store *s, const char *id, int channel, int64_t time, const char *text,
+                 const char *user, int64_t now, marker **created) {
+    return store_create_in(s, id, "local", channel, time, text, user, now, created);
 }
 
 int store_update(store *s, const char *id, const char *text, const char *user, int64_t now,
@@ -249,10 +271,11 @@ int store_delete(store *s, const char *id) {
     return STORE_OK;
 }
 
-size_t store_prune(store *s, int channel, int64_t before) {
+size_t store_prune_source(store *s, const char *source, int channel, int64_t before) {
     size_t kept = 0, removed = 0;
     for (size_t i = 0; i < s->count; i++) {
-        if (s->items[i].channel == channel && s->items[i].time < before) { removed++; continue; }
+        if (!strcmp(s->items[i].source, source)
+            && s->items[i].channel == channel && s->items[i].time < before) { removed++; continue; }
         if (kept != i) s->items[kept] = s->items[i];
         kept++;
     }
@@ -260,11 +283,17 @@ size_t store_prune(store *s, int channel, int64_t before) {
     return removed;
 }
 
+size_t store_prune(store *s, int channel, int64_t before) {
+    return store_prune_source(s, "local", channel, before);
+}
+
 /* ------------------------------------------------------------ JSON output */
 
 void marker_to_json(const marker *m, sbuf *out) {
     sbuf_add(out, "{\"id\":");
     sbuf_json_string(out, m->id);
+    sbuf_add(out, ",\"source\":");
+    sbuf_json_string(out, m->source);
     sbuf_printf(out, ",\"channel\":%d,\"time\":%" PRId64 ",\"text\":", m->channel, m->time);
     sbuf_json_string(out, m->text);
     sbuf_printf(out, ",\"createdAt\":%" PRId64 ",\"updatedAt\":%" PRId64 ",\"createdBy\":",
@@ -427,12 +456,14 @@ static int parse_marker(cursor *c, marker *m) {
     if (!expect(c, '{')) return 0;
     skip_ws(c);
     if (c->p < c->end && *c->p == '}') { c->p++; return marker_valid(m); }
+    if (!m->source[0]) strcpy(m->source, "local");
     for (;;) {
         char key[32];
         if (!parse_string(c, key, sizeof key) || !expect(c, ':')) return 0;
         int64_t v;
         int ok;
         if (!strcmp(key, "id")) ok = parse_string(c, m->id, sizeof m->id);
+        else if (!strcmp(key, "source")) ok = parse_string(c, m->source, sizeof m->source);
         else if (!strcmp(key, "text")) ok = parse_string(c, m->text, sizeof m->text);
         else if (!strcmp(key, "createdBy")) ok = parse_string(c, m->created_by, sizeof m->created_by);
         else if (!strcmp(key, "updatedBy")) ok = parse_string(c, m->updated_by, sizeof m->updated_by);
@@ -485,7 +516,10 @@ int store_parse(store *s, const char *json, size_t len) {
     }
     skip_ws(&c);
     /* A newer schema is not understood: refuse instead of overwriting it. */
-    if (c.p != c.end || version != STORE_VERSION) goto done;
+    if (c.p != c.end || (version != 1 && version != STORE_VERSION)) goto done;
+    if (version == 1) {
+        for (size_t i = 0; i < fresh.count; i++) strcpy(fresh.items[i].source, "local");
+    }
     store_free(s);
     *s = fresh;
     return STORE_OK;

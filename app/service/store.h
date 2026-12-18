@@ -12,12 +12,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STORE_VERSION 1
+#define STORE_VERSION 2
 #define STORE_MAX_MARKERS 2000
 #define STORE_TEXT_MAX 1000      /* bytes of UTF-8; the UI limits to 250 characters */
 #define STORE_USER_MAX 64
 #define STORE_ID_LEN 16
 #define STORE_MAX_CHANNEL 64
+#define STORE_SOURCE_MAX 32
 
 /* Valid marker times: 2000-01-01 .. 2100-01-01 UTC in milliseconds. */
 #define STORE_TIME_MIN 946684800000LL
@@ -25,6 +26,7 @@
 
 typedef struct {
     char id[STORE_ID_LEN + 1];
+    char source[STORE_SOURCE_MAX + 1];
     int channel;
     int64_t time;
     int64_t created_at;
@@ -74,11 +76,15 @@ void marker_to_json(const marker *m, sbuf *out);
 /* Operations. `now` is the camera clock in ms, `user` may be NULL. */
 int store_create(store *s, const char *id, int channel, int64_t time, const char *text,
                  const char *user, int64_t now, marker **created);
+int store_create_in(store *s, const char *id, const char *source, int channel, int64_t time,
+                    const char *text, const char *user, int64_t now, marker **created);
 int store_update(store *s, const char *id, const char *text, const char *user, int64_t now,
                  marker **updated);
 int store_delete(store *s, const char *id);
 /* Removes markers of `channel` that lie before `before`. Returns the number removed. */
 size_t store_prune(store *s, int channel, int64_t before);
+size_t store_prune_source(store *s, const char *source, int channel, int64_t before);
+int store_source_valid(const char *source);
 
 marker *store_find(store *s, const char *id);
 
