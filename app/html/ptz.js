@@ -114,7 +114,6 @@
   async function checkAccess() {
     // Ask only once it is known whether to send the login (ADR 0025).
     await ui()?.access?.();
-    if (!(await deviceHasPtz())) return false;
     const groups = await userGroups();
     if (groups) return groups.has('ptz') || groups.has('admin');
     // Fallback: harmless query that only works with PTZ rights
@@ -507,7 +506,7 @@
   }
 
   const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
-  const modalOpen = () => Boolean($('helpDialog')?.open);
+  const modalOpen = () => Boolean($('helpDialog')?.open || $('hubDialog')?.open);
 
   // KeyboardEvent.code, so the keys sit in the same place on QWERTZ/AZERTY.
   // WASD and the arrow keys pan, Q / E zoom out / in.

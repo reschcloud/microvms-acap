@@ -83,6 +83,7 @@
     sourcesAvailable: false,
     discovered: [],
     renamingSource: null,
+    renamingBusy: false,
     channelInfoById: new Map(),  // global channel id -> { source, camera, name, sourceName }
     sourceChannels: new Map(),   // source id -> channel count (real VAPIX camera numbers)
     sourceCatalogs: new Map(),   // source id -> record source ids
@@ -4451,9 +4452,12 @@
         input.autocomplete = 'off';
         input.value = src.name;
         const saveName = async () => {
+          if (state.renamingBusy) return;
           const name = input.value.trim();
           if (!name) { input.focus?.(); return; }
+          state.renamingBusy = true;
           const ok = await sourceEdit({ op: 'rename', id: src.id, name }, 'sources.renamed');
+          state.renamingBusy = false;
           if (ok) { state.renamingSource = null; renderSources(); }
         };
         input.addEventListener('keydown', (ev) => {
@@ -4517,8 +4521,14 @@
           sourceEdit({ op: 'delete', id: src.id }, 'sources.removed');
         }
       });
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'pill';
+      open.textContent = t('sources.open');
+      open.addEventListener('click', () => window.open?.(src.url, '_blank', 'noopener'));
       row.appendChild(rename);
       row.appendChild(test);
+      row.appendChild(open);
       row.appendChild(remove);
       box.appendChild(row);
     }
@@ -4592,7 +4602,6 @@
     else dialog?.classList.remove('hidden');
     renderSources();
     renderDiscovered();
-    discoverCameras();
   }
 
   function closeHub() {
@@ -4616,6 +4625,25 @@
       try { data = await res.json(); } catch (e) { /* not JSON */ }
       if (!res.ok) throw Object.assign(new Error(data?.error || `HTTP ${res.status}`), { error: data?.error, status: res.status });
       const created = fields.op === 'create' ? data && data.source : null;
+      if (fields.op === 'rename') {
+        // A name change must not reload channels, profiles or running streams.
+        await loadSources();
+        if (status) status.textContent = t(okKey);
+        toast(t(okKey));
+        renderDiscovered();
+        for (const tile of state.tiles) renderTileMenu(tile);
+        updateAllTileUi();
+        resizeCanvas();
+        document.dispatchEvent(new CustomEvent('microvms:sources'));
+        return true;
+      }
+      if (fields.op === 'test') {
+        await loadSources();
+        if (status) status.textContent = t(okKey);
+        toast(t(okKey));
+        renderSources();
+        return true;
+      }
       if (created && created.ntpConfigured === false) {
         const reason = created.ntpError ? ntpErrorText(created.ntpError) : t('sources.ntpMissing');
         const text = t('sources.createdNtp', { reason });

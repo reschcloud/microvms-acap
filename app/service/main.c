@@ -1203,8 +1203,15 @@ static void handle_stream_token(FCGX_Request *req) {
         return;
     }
     set_source_status(index, 1, "");
-    syslog(LOG_INFO, "stream-token source=%s url=%s ok (HTTP %ld, %zu bytes, %lld ms)",
-           source_id, src->url, r.status, r.body.len, (long long)(mono_ms() - t0));
+    int token_numeric = 1;
+    for (size_t i = 0; i < r.body.len; i++) {
+        unsigned char c = (unsigned char)r.body.data[i];
+        if (c != '\r' && c != '\n' && !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'z')
+            && !(c >= 'A' && c <= 'Z') && c != '-' && c != '_') token_numeric = 0;
+    }
+    syslog(LOG_INFO, "stream-token source=%s url=%s ok (HTTP %ld, %zu bytes, shape=%s, %lld ms)",
+           source_id, src->url, r.status, r.body.len, token_numeric ? "alnum" : "unexpected",
+           (long long)(mono_ms() - t0));
     char token[256];
     size_t o = 0;
     for (const char *p = r.body.data; *p && o + 1 < sizeof token; p++)
@@ -1246,6 +1253,10 @@ static void handle_discover(FCGX_Request *req) {
     size_t emitted = 0;
     for (size_t i = 0; i < found.count; i++) {
         discovered *d = &found.items[i];
+        if (source_configured(d->ip)) {
+            syslog(LOG_INFO, "discover candidate ip=%s (%s) already configured", d->ip, d->source);
+            continue;
+        }
         char model[SOURCE_MODEL_MAX + 1], firmware[SOURCE_FIRMWARE_MAX + 1];
         char serial[SOURCE_MODEL_MAX + 1], name[SOURCE_NAME_MAX + 1];
         copy_error_text(model, sizeof model, d->model);

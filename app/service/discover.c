@@ -71,7 +71,8 @@ static int is_local_ip(const char *ip) {
 }
 
 static void add_item(discovered_list *list, const discovered *item) {
-    if (!item->ip[0] || !strcmp(item->ip, "127.0.0.1") || is_local_ip(item->ip)) return;
+    if (!item->ip[0] || !strcmp(item->ip, "127.0.0.1") || !strncmp(item->ip, "169.254.", 8)
+        || is_local_ip(item->ip)) return;
     for (size_t i = 0; i < list->count; i++) {
         if (strcmp(list->items[i].ip, item->ip) != 0) continue;
         discovered *cur = &list->items[i];

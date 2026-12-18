@@ -2972,6 +2972,10 @@ test('a found Axis camera fills the form and NTP failures show their reason', as
   assert.equal(app.element('btnHub').classList.contains('hidden'), false);
   app.element('btnHub').events.click();
   await tick();
+  assert.equal(app.requests.some((u) => u.pathname.endsWith('/discover.cgi')), false,
+    'opening the hub menu does not scan by itself');
+  app.element('btnDiscover').events.click();
+  await tick();
   await tick();
   await tick();
   const rows = app.element('discoveredList').options;

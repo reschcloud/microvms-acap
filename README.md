@@ -140,7 +140,7 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   nur für Administratoren). Der Hub sucht Axis-Kameras im selben Netz automatisch per
   SSDP/UPnP und Bonjour/mDNS und zeigt neue Funde an; „Übernehmen“ füllt Name und URL
   (ohne Schema wird `https://` ergänzt), dann fehlen nur die einmaligen Root-Zugangsdaten.
-  Alternativ lässt sich URL und Root-Zugangsdaten von Hand eintragen. Kameras lassen sich im Hub-Menü jederzeit umbenennen. Der Hub prüft AXIS OS
+  Die Suche startet nur auf Klick auf „Suchen“, nicht beim Öffnen des Hub-Menüs. Alternativ lässt sich URL und Root-Zugangsdaten von Hand eintragen. Kameras lassen sich im Hub-Menü jederzeit umbenennen. Der Hub prüft AXIS OS
   ab 11.11, legt auf der Kamera ein eigenes Konto `microvms` an (Passwort bleibt im Hub,
   wird nicht wieder angezeigt), trägt den Hub als NTP-Server der Kamera ein (ersetzt deren bisherige
   NTP-Einstellung). Scheitert die
@@ -149,7 +149,8 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   Quellenliste angezeigt. Das Root-Passwort wird nicht gespeichert; die Zugangsdatenfelder
   sind nicht als Login-Formular für Passwortmanager markiert und ihr Inhalt bleibt bei einem
   Fehler stehen. Der Browser muss die externe Kamera direkt erreichen und (bei HTTPS) ihrem
-  Zertifikat vertrauen, weil Live/Wiedergabe direkt dorthin streamen. Meldet eine Kachel
+  Zertifikat vertrauen, weil Live/Wiedergabe direkt dorthin streamen; der Knopf
+  „Öffnen“ in der Quellenliste öffnet die Kamera zum Akzeptieren des Zertifikats. Meldet eine Kachel
   einen Streamfehler, stehen Quelle, Kanal, Schema (ws/wss) und Fehlerstelle im
   App-Log der Kamera (zusätzlich zu den Proxy- und Token-Ereignissen des Hub-Dienstes). Maximal 8 Quellen, 6
   sichtbare Streams; Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt
