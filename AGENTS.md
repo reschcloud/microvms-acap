@@ -66,9 +66,11 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
 - `app/service/` is the main program `microvms` (ADR 0032, ADR 0038): FastCGI for
   markers (`bookmarks.cgi` viewer, `bookmarks-edit.cgi` operator), external camera
   management (`sources.cgi` viewer, `sources-edit.cgi` admin, `discover.cgi` admin,
-  `vapix.cgi` role-checked whitelist proxy, `stream-token.cgi` viewer), the marker store
+  `vapix.cgi` role-checked whitelist proxy, `stream-token.cgi` viewer,
+  `client-log.cgi` viewer for browser stream events in syslog), the marker store
   in `localdata/bookmarks.json`, the source/secret store in
-  `localdata/sources.json`, an SNTP server on UDP 123 for external cameras, and
+  `localdata/sources.json`, an SNTP server on UDP 123 for external cameras, stream
+  diagnostics in syslog (ADR 0041), and
   supervision of `microvms-stats`. `store.c`, `sources.c`, `ntp.c` and `discover.c` are
   plain libc/POSIX and host-tested; keep curl and FastCGI platform code in `main.c`.
   Discovery (ADR 0039) uses SSDP M-SEARCH plus raw mDNS (`_axis-video._tcp`,

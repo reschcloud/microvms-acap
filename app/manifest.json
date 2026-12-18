@@ -56,6 +56,11 @@
                     "type": "fastCgi",
                     "name": "discover.cgi",
                     "access": "admin"
+                },
+                {
+                    "type": "fastCgi",
+                    "name": "client-log.cgi",
+                    "access": "viewer"
                 }
             ]
         }

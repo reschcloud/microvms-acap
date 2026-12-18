@@ -110,7 +110,7 @@ Die Oberfläche spricht direkt die VAPIX-APIs der Kamera an (gleiche Origin, die
 | PTZ | `/axis-cgi/com/ptz.cgi`, Rechte: `/axis-cgi/usergroup.cgi`, `param.cgi?…Properties.PTZ.PTZ` |
 | Netzstatus | `ping.txt` (statisch, HTTP-Rundlauf), `pipeline.bitrate` der media-stream-library |
 | Markierungen | `/local/microvms/bookmarks.cgi` (lesen, Betrachter), `bookmarks-edit.cgi` (ändern, Bediener) |
-| Externe Kameras | `/local/microvms/sources.cgi` (Betrachter), `sources-edit.cgi` (Admin), `discover.cgi` (Admin), `vapix.cgi` (Whitelist-Proxy), `stream-token.cgi` (Betrachter); Medienströme direkt vom Browser zur Kamera |
+| Externe Kameras | `/local/microvms/sources.cgi` (Betrachter), `sources-edit.cgi` (Admin), `discover.cgi` (Admin), `vapix.cgi` (Whitelist-Proxy), `stream-token.cgi` (Betrachter), `client-log.cgi` (Betrachter, Stream-Ereignisse ins App-Log); Medienströme direkt vom Browser zur Kamera |
 | Aufnahme bei Markierung | `/vapix/services` (Aktionsregeln, Administrator), `/axis-cgi/virtualinput/activate.cgi` |
 
 Das Streaming nutzt Axis' MIT-lizenzierte [media-stream-library-js](https://github.com/AxisCommunications/media-stream-library-js) (v13.3.3, im Paket enthalten unter `html/vendor/`).
@@ -149,7 +149,9 @@ Die App hat keine eigene Konfigurationsdatei; sie nutzt die Einstellungen der Ka
   Quellenliste angezeigt. Das Root-Passwort wird nicht gespeichert; die Zugangsdatenfelder
   sind nicht als Login-Formular für Passwortmanager markiert und ihr Inhalt bleibt bei einem
   Fehler stehen. Der Browser muss die externe Kamera direkt erreichen und (bei HTTPS) ihrem
-  Zertifikat vertrauen, weil Live/Wiedergabe direkt dorthin streamen. Maximal 8 Quellen, 6
+  Zertifikat vertrauen, weil Live/Wiedergabe direkt dorthin streamen. Meldet eine Kachel
+  einen Streamfehler, stehen Quelle, Kanal, Schema (ws/wss) und Fehlerstelle im
+  App-Log der Kamera (zusätzlich zu den Proxy- und Token-Ereignissen des Hub-Dienstes). Maximal 8 Quellen, 6
   sichtbare Streams; Exporte und Schnappschüsse laufen über den Hub. Beim Entfernen bleibt
   das Konto auf der fernen Kamera bestehen; Zugangsdaten liegen in
   `localdata/sources.json` (0600).

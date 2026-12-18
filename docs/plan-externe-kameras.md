@@ -10,7 +10,8 @@ Konto-Einrichtung, NTP-Konfiguration und SNTP-Server (NTP-Fehler blockieren das
 Hinzufügen nicht und werden mit Grund angezeigt, ADR 0039), automatische
 Kamera-Erkennung per SSDP und mDNS im separaten Hub-Menü, direkte Streams mit
 Token, Quellen-Fassade und Quellenverwaltung, Kanäle/Timeline/Export/PTZ/
-Markierungen pro Quelle. Offen bleiben Kameratest, TLS-Pinning,
+Markierungen pro Quelle, Stream-Diagnose im App-Log und ws/wss-Fallback
+(ADR 0041). Offen bleiben Kameratest, TLS-Pinning,
 verschlüsselter Konfigurations-Export und optionale Gruppenfreigabe pro Quelle.
 Dieser Plan führt die Perspektive „Mehrkamera (Hub)“ aus
 [`plan-umbau-lesezeichen-mehrkamera.md`](plan-umbau-lesezeichen-mehrkamera.md)

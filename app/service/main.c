@@ -71,6 +71,22 @@ static int64_t now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+static int64_t mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void sanitize_log(char *dst, size_t size, const char *src) {
+    if (!size) return;
+    size_t o = 0;
+    for (const unsigned char *p = (const unsigned char *)(src ? src : ""); *p && o + 1 < size; p++) {
+        unsigned char c = *p;
+        dst[o++] = (c >= 0x20 && c != 0x7f) ? (char)c : ' ';
+    }
+    dst[o] = '\0';
+}
+
 
 /* ------------------------------------------------------------ stats script */
 
@@ -805,15 +821,26 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         char local_ip[64] = "";
         char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
         int http_status = 0;
+        syslog(LOG_INFO, "source create start id=%s url=%s root_user=%s", src.id, src.url, root_user);
         const char *err = probe_version(&src, root_user, root_pass, model, sizeof model,
                                         firmware, sizeof firmware, local_ip, sizeof local_ip, &http_status);
-        if (err) { reply_error(req, 502, err); return; }
-        if (!firmware_supported(firmware)) { reply_error(req, 400, "firmware"); return; }
+        if (err) {
+            syslog(LOG_WARNING, "source create id=%s url=%s probe failed: %s (HTTP %d)", src.id, src.url, err, http_status);
+            reply_error(req, 502, err);
+            return;
+        }
+        if (!firmware_supported(firmware)) {
+            syslog(LOG_WARNING, "source create id=%s url=%s firmware rejected: %s", src.id, src.url, firmware);
+            reply_error(req, 400, "firmware");
+            return;
+        }
         const char *cl = NULL;
         if (!create_remote_account(&src, root_user, root_pass, src.password, &cl)) {
+            syslog(LOG_WARNING, "source create id=%s url=%s microvms account failed: %s", src.id, src.url, cl ? cl : "account");
             reply_error(req, 502, cl ? cl : "account");
             return;
         }
+        syslog(LOG_INFO, "source create id=%s url=%s account microvms ready", src.id, src.url);
         /* The microvms account must work and see channels/capabilities. */
         int st = 0;
         char *v = fetch_param_value(&src, "Properties.Image.NbrOfViews", &st);
@@ -833,7 +860,14 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         } else {
             src.ntp_configured = 1;
         }
+        if (src.ntp_configured)
+            syslog(LOG_INFO, "source create id=%s ntp configured via hub %s", src.id, local_ip);
+        else
+            syslog(LOG_WARNING, "source create id=%s ntp not configured (%s, hub %s)", src.id,
+                   src.ntp_error, local_ip[0] ? local_ip : "-");
         measure_source_clock(&src);
+        syslog(LOG_INFO, "source create id=%s model=%s firmware=%s channels=%d caps=0x%x clockOffset=%dms",
+               src.id, src.model, src.firmware, src.channels, src.capabilities, src.clock_offset_ms);
         int add = sources_add(&cam_sources, &src);
         if (add != STORE_OK) { reply_store_error(req, add); return; }
         set_source_status(cam_sources.count - 1, 1, "");
@@ -861,6 +895,7 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         }
         source *src = sources_find(&cam_sources, id);
         if (!src) { reply_error(req, 404, "not_found"); return; }
+        syslog(LOG_INFO, "source delete id=%s url=%s", id, src->url);
         size_t index = (size_t)(src - cam_sources.items);
         sources_remove(&cam_sources, id);
         for (size_t i = index; i + 1 < SOURCES_MAX; i++) cam_status[i] = cam_status[i + 1];
@@ -879,6 +914,7 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         }
         source *src = sources_find(&cam_sources, id);
         if (!src) { reply_error(req, 404, "not_found"); return; }
+        syslog(LOG_INFO, "source rename id=%s name=%s", id, name);
         size_t index = (size_t)(src - cam_sources.items);
         int r = sources_rename(&cam_sources, id, name, now_ms());
         if (r != STORE_OK) { reply_store_error(req, r); return; }
@@ -906,7 +942,12 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
                                         firmware, sizeof firmware, NULL, 0, &st);
         size_t index = (size_t)(src - cam_sources.items);
         set_source_status(index, err ? 0 : 1, err);
-        if (err) { reply_error(req, st == 401 || st == 403 ? 502 : 502, err); return; }
+        if (err) {
+            syslog(LOG_WARNING, "source test id=%s url=%s failed: %s", id, src->url, err);
+            reply_error(req, 502, err);
+            return;
+        }
+        syslog(LOG_INFO, "source test id=%s url=%s ok model=%s firmware=%s", id, src->url, model, firmware);
         if (model[0]) snprintf(src->model, sizeof src->model, "%s", model);
         if (firmware[0]) snprintf(src->firmware, sizeof src->firmware, "%s", firmware);
         measure_source_clock(src);
@@ -1075,22 +1116,31 @@ static void handle_vapix(FCGX_Request *req) {
     }
     const char *ctype = FCGX_GetParam("CONTENT_TYPE", req->envp);
 
+    int path_len = (int)strcspn(url, "?");
     int stream_file = !strncmp(url, "/axis-cgi/record/export/exportrecording.cgi", 43)
         || !strncmp(url, "/axis-cgi/jpg/image.cgi", 23);
+    int64_t t0 = mono_ms();
     if (stream_file) {
+        syslog(LOG_INFO, "vapix stream source=%s method=%s path=%.*s", source_id, method, path_len, url);
         proxy_stream(req, src, method, url, body, ctype);
         set_source_status(index, 1, "");
+        syslog(LOG_INFO, "vapix stream source=%s path=%.*s finished in %lld ms", source_id, path_len, url,
+               (long long)(mono_ms() - t0));
         return;
     }
     http_result r;
     int ok = http_request(src, method, url, body, ctype, src->username, src->password, &r);
     if (!ok) {
         const char *code = curl_error_code(r.code);
+        syslog(LOG_WARNING, "vapix source=%s method=%s path=%.*s failed: %s (curl %d, %lld ms)",
+               source_id, method, path_len, url, code, (int)r.code, (long long)(mono_ms() - t0));
         set_source_status(index, 0, code);
         http_result_free(&r);
         reply_error(req, 502, code);
         return;
     }
+    syslog(LOG_INFO, "vapix source=%s method=%s path=%.*s upstream=%ld (%lld ms)",
+           source_id, method, path_len, url, r.status, (long long)(mono_ms() - t0));
     set_source_status(index, r.status == 401 || r.status == 403 ? 0 : 1,
                       r.status == 401 || r.status == 403 ? "auth" : "");
     const char *type = r.content_type[0] ? r.content_type : "text/plain; charset=utf-8";
@@ -1129,15 +1179,20 @@ static void handle_stream_token(FCGX_Request *req) {
     char path[96];
     snprintf(path, sizeof path, "/axis-cgi/rtspwssession.cgi?%lld", (long long)now_ms());
     http_result r;
+    int64_t t0 = mono_ms();
     int ok = http_request(src, "GET", path, NULL, NULL, src->username, src->password, &r);
     if (!ok || r.status != 200 || !r.body.data || !r.body.data[0]) {
-        const char *code = ok ? "auth" : curl_error_code(r.code);
+        const char *code = ok ? (r.status == 401 || r.status == 403 ? "auth" : "upstream") : curl_error_code(r.code);
+        syslog(LOG_WARNING, "stream-token source=%s url=%s failed: %s (HTTP %ld, curl %d, %lld ms)",
+               source_id, src->url, code, ok ? r.status : 0L, ok ? 0 : (int)r.code, (long long)(mono_ms() - t0));
         set_source_status(index, 0, code);
         http_result_free(&r);
         reply_error(req, 502, code);
         return;
     }
     set_source_status(index, 1, "");
+    syslog(LOG_INFO, "stream-token source=%s url=%s ok (HTTP %ld, %zu bytes, %lld ms)",
+           source_id, src->url, r.status, r.body.len, (long long)(mono_ms() - t0));
     char token[256];
     size_t o = 0;
     for (const char *p = r.body.data; *p && o + 1 < sizeof token; p++)
@@ -1170,7 +1225,9 @@ static void handle_discover(FCGX_Request *req) {
     }
     discovered_list found;
     discovery_init(&found);
+    int64_t t0 = mono_ms();
     discovery_scan(&found);
+    syslog(LOG_INFO, "discover scan: %zu raw candidates (%lld ms)", found.count, (long long)(mono_ms() - t0));
     sbuf out;
     sbuf_init(&out);
     sbuf_add(&out, "{\"cameras\":[");
@@ -1230,7 +1287,12 @@ static void handle_discover(FCGX_Request *req) {
             }
             http_result_free(&r);
         }
-        if (!url[0]) continue;
+        if (!url[0]) {
+            syslog(LOG_WARNING, "discover candidate %s (%s) unreachable over https/http", d->ip, d->source);
+            continue;
+        }
+        syslog(LOG_INFO, "discover candidate ip=%s url=%s source=%s model=%s firmware=%s serial=%s configured=%s",
+               d->ip, url, d->source, model, firmware, serial, source_configured(d->ip) ? "yes" : "no");
         if (emitted++) sbuf_add(&out, ",");
         sbuf_add(&out, "{\"ip\":");
         sbuf_json_string(&out, d->ip);
@@ -1252,6 +1314,21 @@ static void handle_discover(FCGX_Request *req) {
     if (out.failed) reply_error(req, 500, "memory");
     else reply(req, 200, out.data);
     sbuf_free(&out);
+}
+
+/* ------------------------------------------------------------ client log */
+
+static void handle_client_log(FCGX_Request *req, const char *body) {
+    char source_id[64] = "-", event[64] = "?", detail[512] = "";
+    form_get(body, "source", source_id, sizeof source_id);
+    form_get(body, "event", event, sizeof event);
+    form_get(body, "detail", detail, sizeof detail);
+    char s_source[64], s_event[64], s_detail[512];
+    sanitize_log(s_source, sizeof s_source, source_id);
+    sanitize_log(s_event, sizeof s_event, event);
+    sanitize_log(s_detail, sizeof s_detail, detail);
+    syslog(LOG_INFO, "client source=%s event=%s detail=%s", s_source, s_event, s_detail);
+    reply(req, 200, "{\"ok\":true}\n");
 }
 
 /* ------------------------------------------------------------ request body & dispatch */
@@ -1298,6 +1375,14 @@ static void handle(FCGX_Request *req) {
     if (ends_with(script, "/sources.cgi")) {
         if (strcmp(method, "GET")) { reply_error(req, 405, "method"); return; }
         handle_sources_list(req);
+        return;
+    }
+    if (ends_with(script, "/client-log.cgi")) {
+        if (strcmp(method, "POST")) { reply_error(req, 405, "method"); return; }
+        if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }
+        static char body[BODY_MAX];
+        if (read_body(req, body, sizeof body) < 0) { reply_error(req, 413, "body"); return; }
+        handle_client_log(req, body);
         return;
     }
     if (ends_with(script, "/discover.cgi")) {

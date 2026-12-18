@@ -132,6 +132,10 @@
       syncWall: null,
       baseCt: null,
       pausedAt: null,
+      wsScheme: null,              // external stream: 'ws' | 'wss' currently tried
+      wsAlternativeTried: false,   // external stream: retried with the other scheme once
+      loggedPlaying: false,
+      lastStreamLog: 0,
     };
   }
 
@@ -254,6 +258,23 @@
       credentials: credentialsMode(),
       cache: 'no-store',
     });
+  }
+
+  /** Reports browser-side stream events to the Hub service log (syslog). */
+  function reportClientLog(sourceId, event, detail = '') {
+    if (!sourceId || sourceId === 'local') return;
+    const body = new URLSearchParams({
+      source: sourceId, event: String(event).slice(0, 48), detail: String(detail).slice(0, 480),
+    }).toString();
+    try {
+      fetch('/local/microvms/client-log.cgi', {
+        method: 'POST',
+        credentials: credentialsMode(),
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'microvms' },
+        body,
+      }).catch(() => {});
+    } catch (e) { /* logging must never break playback */ }
   }
 
   // ---- Access (ADR 0025) ------------------------------------------------------
@@ -719,6 +740,9 @@
 
   function loadTilePreferences(tile) {
     tile.autoFallback = false;
+    tile.wsScheme = null;
+    tile.wsAlternativeTried = false;
+    tile.loggedPlaying = false;
     tile.audioFailed = false;
     tile.audioAnyCodec = false;
     tile.profile = 'auto';
@@ -1402,8 +1426,22 @@
     if (!mediaSourceAvailable()) { setStreamStatus(tile, 'error', t('video.noMse')); return; }
     if (window.ManagedMediaSource && window.MediaSource === window.ManagedMediaSource) video.disableRemotePlayback = true;
     const requestedAudio = parameters.includes('audio=1');
-    const fail = (msg, { reconnect = false, rejected = false, reason = '' } = {}) => {
+    const sourceInfo = channelInfo(tile.channel);
+    const external = sourceById(sourceInfo.source);
+    const logStream = (event, detail = '') => {
+      if (!external) return;
+      if (event === 'stream-fail') {
+        const now = Date.now();
+        if (now - (tile.lastStreamLog || 0) < 1500) return;
+        tile.lastStreamLog = now;
+      }
+      reportClientLog(external.id, event,
+        `ch=${sourceInfo.camera} mode=${tile.mode} scheme=${tile.wsScheme || '-'} ${detail}`.trim());
+    };
+    const fail = (msg, { reconnect = false, rejected = false, reason = '', stage = '' } = {}) => {
       if (gen !== tile.generation) return;
+      logStream(stage === 'close' ? 'stream-close' : 'stream-fail',
+        `stage=${stage || '?'} msg=${msg}${reason ? ` reason=${reason}` : ''}${reconnect ? ' reconnect=1' : ''}`);
       const lastWall = currentWall(tile);
       stopPipeline(tile);
       if (reconnect && (retryLive || tile.streamStatus === 'playing') && tile.mode === 'live' && tile.pendingSeek == null) {
@@ -1430,6 +1468,15 @@
         toast(t('tile.audio.failed', { reason: reason || '?' }), true);
         if (tile.mode === 'live') goLive(false, tile);
         else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
+      } else if (external && !tile.wsAlternativeTried && tile.pendingSeek == null
+        && (tile.wsScheme === 'ws' || (tile.wsScheme === 'wss'
+             && !(typeof location !== 'undefined' && location.protocol === 'https:')))) {
+        const alt = tile.wsScheme === 'ws' ? 'wss' : 'ws';
+        tile.wsAlternativeTried = true;
+        tile.wsScheme = alt;
+        logStream('stream-retry', `alternate scheme=${alt}`);
+        if (tile.mode === 'live') goLive(false, tile);
+        else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
       } else if (tile.mode === 'live' && tile.pendingSeek == null && !tile.autoFallback
         && isAutoStream(tile) && (state.resolutionLadder?.length || autoProfileName())) {
         // The automatically chosen profile may not be playable here: retry once with the camera default.
@@ -1446,23 +1493,32 @@
     // Media streams stay direct: local camera on the same origin, external
     // cameras from the browser straight to the camera (ADR 0039). The hub only
     // issues the short-lived rtspwssession token.
-    const sourceInfo = channelInfo(tile.channel);
-    const external = sourceById(sourceInfo.source);
     let wsOpts = {};
     let rtspOpts = { parameters };
     if (external) {
       try {
         const base = new URL(external.url);
-        const scheme = base.protocol === 'https:' ? 'wss:' : 'ws:';
+        const pageIsHttp = typeof location !== 'undefined' && location.protocol === 'http:';
+        const defaultScheme = base.protocol === 'https:' ? 'wss' : 'ws';
+        if (!tile.wsScheme) {
+          // A plain page avoids a self-signed remote certificate when possible.
+          tile.wsScheme = (pageIsHttp && defaultScheme === 'wss') ? 'ws' : defaultScheme;
+        }
+        if (!pageIsHttp && tile.wsScheme === 'ws') tile.wsScheme = 'wss';   // mixed content would block ws
+        const scheme = tile.wsScheme;
         wsOpts = {
-          uri: `${scheme}//${base.host}/rtsp-over-websocket`,
+          uri: `${scheme}://${base.host}/rtsp-over-websocket`,
           tokenUri: `/local/microvms/stream-token.cgi?source=${encodeURIComponent(external.id)}`,
           protocol: 'binary',
           timeout: 10007,
         };
         rtspOpts = { parameters, hostname: base.host };
-      } catch (e) { /* malformed stored URL: fall back to local defaults */ }
+        logStream('stream-start', `uri=${scheme}://${base.host}/rtsp-over-websocket rtsp=${parameters.join('&')}`);
+      } catch (e) {
+        logStream('stream-config-error', String(e?.message || e));
+      }
     }
+    tile.loggedPlaying = false;
     let pipeline;
     try {
       pipeline = new MSL.Html5VideoPipeline({
@@ -1477,12 +1533,12 @@
       }
       if (clockStart != null) seekByClock(pipeline.rtsp, clockStart);
     } catch (err) {
-      fail(t('video.connectFailed', { msg: err.message }));
+      fail(t('video.connectFailed', { msg: err.message }), { stage: 'init' });
       return;
     }
     tile.streamTimer = setTimeout(() => {
       if (video.readyState >= 2 && !video.paused) { onTilePlaying(tile); return; }
-      fail(t('video.timeout'));
+      fail(t('video.timeout'), { stage: 'timeout' });
     }, 15000);
 
     pipeline.onSync = (ntp) => { if (gen === tile.generation) tile.syncWall = ntp; };
@@ -1501,13 +1557,13 @@
       if (tile.mode === 'playback' && tile.pendingSeek == null && tile.rec?.stop != null && Math.abs(currentWall(tile) - tile.rec.stop) < 2000) {
         onRecordingEnded(tile);
       } else {
-        fail(t('video.disconnected'), { reconnect: true });
+        fail(t('video.disconnected'), { reconnect: true, stage: 'close' });
       }
     };
     pipeline.rtsp.onError = (err) => {
       const reason = rtspReason(err);
       if (requestedAudio) console.warn('Micro VMS: RTSP rejected a request with audio', parameters, err?.message || err);
-      fail(t('video.rtspError', { msg: reason || err?.message || err }), { rejected: true, reason });
+      fail(t('video.rtspError', { msg: reason || err?.message || err }), { rejected: true, reason, stage: 'rtsp' });
     };
     pipeline.rtsp.onRtcp = (rtcp) => {
       if (gen !== tile.generation) return;
@@ -1520,6 +1576,7 @@
           try { pipeline.close(); } catch (e) { /* ignore */ }
           return;
         }
+        logStream('stream-ws-open', 'websocket open');
         pipeline.rtsp.play(offsetSec || 0);
         return video.play().catch((err) => {
           // The library sets video.src only with the first media data, which aborts this
@@ -1531,7 +1588,7 @@
         });
       })
       .catch((err) => {
-        fail(t('video.connectFailed', { msg: err?.message || t('video.wsError') }));
+        fail(t('video.connectFailed', { msg: err?.message || t('video.wsError') }), { stage: 'ready' });
       });
   }
 
@@ -1729,6 +1786,15 @@
     applyTileMuted(tile);
     if (tile.baseCt == null) tile.baseCt = tile.video.currentTime || 0;
     setStreamStatus(tile, 'playing');
+    if (!tile.loggedPlaying && tile.channel != null) {
+      const info = channelInfo(tile.channel);
+      const source = sourceById(info.source);
+      if (source) {
+        tile.loggedPlaying = true;
+        reportClientLog(source.id, 'stream-playing',
+          `ch=${info.camera} mode=${tile.mode} scheme=${tile.wsScheme || '-'} ${tile.video.videoWidth || 0}x${tile.video.videoHeight || 0}`);
+      }
+    }
   }
 
   /**
