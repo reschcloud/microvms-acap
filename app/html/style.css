@@ -709,7 +709,7 @@ label.tl-label { flex-direction: row; gap: 10px; color: var(--text); cursor: poi
   body.inspector-pinned.inspector-open { padding-right: min(380px, 100vw); }
   body.inspector-pinned .inspector { box-shadow: none; border-left: 1px solid var(--line); transition: none; }
 }
-@media (max-width: 760px) { #btnInspectorPin { display: none; } }
+@media (max-width: 760px) { #btnInspectorPin, .archive-reason { display: none; } }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; height: 60px; padding: 0 10px 0 20px; flex: none; }
 .inspector-head strong { font-weight: var(--fw); }
 .inspector-body { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; padding: 8px 20px 24px; }
