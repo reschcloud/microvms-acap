@@ -94,7 +94,9 @@
       markers.list = Array.isArray(data.bookmarks) ? data.bookmarks.map(normalizeMarker) : [];
       markers.available = true;
     } catch (e) {
-      // Older package without the service, or no rights: no marker UI.
+      // Older package without the service, or no rights: no marker UI. A camera that
+      // is only busy or restarting keeps the markers known so far.
+      if (markers.available && ![401, 403, 404].includes(e.status)) return;
       markers.available = false;
       markers.list = [];
     }
@@ -212,17 +214,21 @@
     }
     // Live: the recording comes first, the marker is written right after.
     triggerRecording(channel);
+    const before = markers.open;
     try {
       const { bookmark } = await edit(sourceField({ op: 'create', channel: info.camera, time, text: '' }, info.source));
       markers.list.push(normalizeMarker(bookmark));
-      openMarker({ id: bookmark.id }, { focus: true });
+      // Whatever was opened while the camera answered keeps its text.
+      if (markers.open === before) openMarker({ id: bookmark.id }, { focus: true });
+      else render();
       toast(t('marker.set'));
     } catch (err) { toast(errorText(err), true); }
   }
 
   async function save() {
     const open = markers.open;
-    if (!open || !markers.canEdit) return;
+    if (!open || open.saving || !markers.canEdit) return;
+    open.saving = true;             // a second Enter must not write the marker twice
     const text = $('markerText').value.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim().slice(0, TEXT_MAX);
     try {
       if (open.draft) {
@@ -237,8 +243,9 @@
         markers.list = markers.list.map((m) => (m.id === bookmark.id ? normalizeMarker(bookmark) : m));
         toast(t('marker.saved'));
       }
-      closeBar();
-    } catch (err) { toast(errorText(err), true); }
+      // Only the bar of this marker: another one may be open by now.
+      if (markers.open === open) closeBar(); else render();
+    } catch (err) { toast(errorText(err), true); } finally { open.saving = false; }
   }
 
   async function removeOrDiscard() {
@@ -249,7 +256,7 @@
     try {
       await edit({ op: 'delete', id: open.id });
       markers.list = markers.list.filter((m) => m.id !== open.id);
-      closeBar();
+      if (markers.open === open) closeBar(); else render();
     } catch (err) { toast(errorText(err), true); }
   }
 
@@ -317,7 +324,7 @@
       const info = channelInfo(channel);
       try {
         removed += (await edit(sourceField({ op: 'prune', channel: info.camera, before }, info.source))).removed || 0;
-      } catch (e) { return; }
+      } catch (e) { /* the next run tries again */ }
     }
     if (removed) await reload();
   }
@@ -330,10 +337,12 @@
     const port = portFor(info.camera);
     if (port < 1) return;
     const q = `schemaversion=1&port=${port}`;
-    try {
-      await sourceFetch(info.source, `/axis-cgi/virtualinput/activate.cgi?${q}`, {});
-      await sourceFetch(info.source, `/axis-cgi/virtualinput/deactivate.cgi?${q}`, {});
-    } catch (e) { /* the marker is written anyway */ }
+    // The input goes off in any case: left on, the next marker would not start anything.
+    for (const action of ['activate', 'deactivate']) {
+      try {
+        await sourceFetch(info.source, `/axis-cgi/virtualinput/${action}.cgi?${q}`, {});
+      } catch (e) { /* the marker is written anyway */ }
+    }
   }
 
   const SOAP_NS = 'xmlns:soap="http://www.w3.org/2003/05/soap-envelope" xmlns:aa="http://www.axis.com/vapix/ws/action1" '
@@ -396,16 +405,26 @@
     select.value = previous === 'local' || (ui()?.sources?.() || []).some((s) => s.id === previous) ? previous : 'local';
   }
 
-  async function readRecordingSetting(source = recordSource()) {
+  let recordSeq = 0;        // only the latest read may fill the menu
+  let recordBusy = false;
+
+  async function readRecordingSetting(source = recordSource(), { keepStatus = false } = {}) {
     const select = $('markerRecord');
-    if (!markers.isAdmin || !select) return;
+    if (!markers.isAdmin || !select || recordBusy) return;
+    const seq = ++recordSeq;
     try {
-      const { actions } = await ownRules(source);
+      const { rules, actions } = await ownRules(source);
+      if (seq !== recordSeq || recordBusy) return;
       const post = Number(actions[0]?.params.post_duration);
       select.value = actions.length && post > 0 ? String(Math.round(post / 1000)) : '0';
-      $('markerRecordStatus').textContent = '';
+      // Every channel needs a rule that points to an existing action.
+      const works = (channel) => rules.some((r) => r.name === ruleName(channel) && actions.some((a) => a.id === r.action));
+      const missing = sourceChannels(source).filter((channel) => portFor(channel) >= 1 && !works(channel));
+      const partial = missing.length > 0 && rules.length + actions.length > 0;
+      if (partial) $('markerRecordStatus').textContent = t('marker.record.partial', { channels: missing.join(', ') });
+      else if (!keepStatus) $('markerRecordStatus').textContent = '';
     } catch (e) {
-      $('markerRecordStatus').textContent = t('marker.record.unreadable');
+      if (seq === recordSeq && !keepStatus) $('markerRecordStatus').textContent = t('marker.record.unreadable');
     }
   }
 
@@ -427,6 +446,13 @@
 
   async function writeRecordingSetting(seconds, source = recordSource()) {
     const status = $('markerRecordStatus');
+    if (recordBusy) return;
+    // Two runs at once would leave rules twice or remove each other's.
+    recordBusy = true;
+    ++recordSeq;
+    const menus = [$('markerRecord'), $('markerRecordSource')].filter(Boolean);
+    for (const menu of menus) menu.disabled = true;
+    let failed = false;
     status.textContent = t('marker.record.saving');
     try {
       const { rules, actions } = await ownRules(source);
@@ -456,9 +482,13 @@
       }
       status.textContent = t(seconds > 0 ? 'marker.record.on' : 'marker.record.off');
     } catch (e) {
+      failed = true;
       status.textContent = t('marker.record.failed', { msg: e.message });
-      readRecordingSetting(source);
+    } finally {
+      recordBusy = false;
+      for (const menu of menus) menu.disabled = false;
     }
+    if (failed) await readRecordingSetting(source, { keepStatus: true });
   }
 
   // ------------------------------------------------------------ wiring

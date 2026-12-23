@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
- * External camera sources of the Hub (ADR 0039). Plain libc store, host-tested;
+ * External camera sources of the Hub (ADR 0038). Plain libc store, host-tested;
  * credentials stay in the Hub service and are never included in public JSON.
  */
 #ifndef MICROVMS_SOURCES_H

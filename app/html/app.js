@@ -192,7 +192,7 @@
     set(k, v) { try { localStorage.setItem(STORE + k, v); } catch (e) { /* ignore */ } },
   };
 
-  // ---- External sources (ADR 0039) -------------------------------------------
+  // ---- External sources (ADR 0038) -------------------------------------------
   // Channels are addressed by one global number: local channels keep their VAPIX
   // number, external channels get 10000 + sourceIndex * 1000 + camera. Everything
   // in the app keeps using a single numeric channel id; channelInfo() resolves
@@ -573,7 +573,11 @@
       if (res.status === 503 && source !== 'local') throw new Error(t('sources.error.busy'));
       throw new Error(failMessage ? failMessage(res.status) : `HTTP ${res.status}`);
     }
-    const chunks = [];
+    // Folded into Blobs on the way: the browser can move those to disk, and a long
+    // export does not have to fit into the memory of a phone.
+    const blobs = [];
+    let chunks = [];
+    let pending = 0;
     let bytes = 0;
     const reader = res.body.getReader();
     for (;;) {
@@ -582,11 +586,13 @@
       if (!value?.byteLength) continue;
       chunks.push(value);
       bytes += value.byteLength;
+      pending += value.byteLength;
+      if (pending >= 8 * 1024 * 1024) { blobs.push(new Blob(chunks)); chunks = []; pending = 0; }
       recordDownload(value.byteLength);
       onProgress?.(bytes);
     }
     await assertTransferComplete(transfer, signal);
-    return { blob: new Blob(chunks, { type }), bytes };
+    return { blob: new Blob([...blobs, ...chunks], { type }), bytes };
   }
 
   /** Fetch a camera file, count it for the diagnostics and save it under `name`. */
@@ -1770,7 +1776,7 @@
     };
     tile.lose = (stage) => fail(t('video.disconnected'), { reconnect: true, stage });
     // Media streams stay direct: local camera on the same origin, external
-    // cameras from the browser straight to the camera (ADR 0039). The hub only
+    // cameras from the browser straight to the camera (ADR 0038). The hub only
     // issues the short-lived rtspwssession token.
     let wsOpts = {};
     let rtspOpts = { parameters };
@@ -2753,6 +2759,7 @@
     // Entering the archive only makes sense with footage; leave it usable when it
     // is already the current mode.
     $('btnArchive').disabled = noStore || (!canPlay && allLive);
+    $('archiveReason').classList.toggle('hidden', !noStore);
     // Visible text names the buttons; the tooltip says what a click would do.
     setTip($('btnLive'), !allLive ? t('live.go') : !allPlaying ? t('live.retry') : '', { label: false });
     setTip($('btnArchive'), noStore ? t('archive.noStorage')
@@ -3777,6 +3784,8 @@
     let counted = 0;
     const result = await window.MkvConcat.concat(sources, {
       includeAudio,
+      tolerant: true,
+      signal,
       // A cropped camera export can start at a preceding keyframe, so leave
       // its DateUTC empty instead of asserting the requested start.
       startTimes: chosen.map((c) => (c.s === c.r.start ? c.s : null)),
@@ -3802,7 +3811,10 @@
       setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
       return { ...file, name };
     });
-    return { ...result, files: named };
+    const gaps = (result.failed || []).map((f) => ({
+      from: chosen[f.part]?.s, partial: f.partial, msg: f.error?.message || '',
+    }));
+    return { ...result, files: named, gaps };
   }
 
   function planExport(recs, a, b) {
@@ -3833,6 +3845,12 @@
       if (start < e) parts.push({ r, s: start, e });
     }
     return parts.sort((x, y) => x.s - y.s);
+  }
+
+  /** Names the recordings that are missing or cut in a merged export; '' without any. */
+  function gapText(gaps) {
+    if (!gaps.length) return '';
+    return t('exp.gaps', { n: gaps.length, list: gaps.slice(0, 3).map((g) => fmtDateTime(g.from)).join(', ') + (gaps.length > 3 ? ' …' : ''), msg: gaps[0].msg });
   }
 
   async function doExport(a, requestedEnd) {
@@ -3892,12 +3910,14 @@
           // several recordings is merged; differing video parameters produce
           // one merged file per format, not one file per clip.
           let fileCount = 1;
+          let gaps = [];
           if (chosen.length === 1 && includeAudio) {
             await exportDirect(chosen[0], base, signal, source);
           } else {
             try {
               const merged = await exportMerged(chosen, base, signal, clipChannel, { includeAudio, label, source });
               fileCount = merged.files.length;
+              gaps = merged.gaps;
             } catch (e) {
               const incompatible = window.MkvConcat?.MkvConcatIncompatibleError;
               if (incompatible && e instanceof incompatible) throw new Error(t('exp.incompatible'));
@@ -3908,10 +3928,10 @@
             const summary = fileCount > 1
               ? t('exp.files', { files: fileCount, d: fmtDuration(duration) })
               : t('exp.done', { d: fmtDuration(duration) });
-            $('expInfo').textContent = [label, summary].filter(Boolean).join(' · ');
+            $('expInfo').textContent = [label, summary, gapText(gaps)].filter(Boolean).join(' · ');
             if (fileCount > 1) showExportHint();
           }
-          outcomes.push({ channel, chosen, duration, files: fileCount });
+          outcomes.push({ channel, chosen, duration, files: fileCount, gaps });
         } catch (e) {
           if (signal.aborted) throw e;
           outcomes.push({ channel, error: e });
@@ -3924,11 +3944,15 @@
         const done = outcomes.filter((o) => o.chosen);
         const duration = done.reduce((sum, o) => sum + o.duration, 0);
         const files = done.reduce((sum, o) => sum + o.files, 0);
-        $('expInfo').textContent = failed.length
-          ? failed.map((o) => t('exp.channelFailed', { name: channelName(o.channel), msg: o.error.message })).join(' · ')
-          : done.length
-            ? t('exp.channelDone', { n: done.length, f: files, d: fmtDuration(duration) })
-            : t('exp.none');
+        const problems = [
+          ...failed.map((o) => t('exp.channelFailed', { name: channelName(o.channel), msg: o.error.message })),
+          ...done.filter((o) => o.gaps.length).map((o) => `${channelName(o.channel)}: ${gapText(o.gaps)}`),
+        ];
+        $('expInfo').textContent = [
+          done.length ? t('exp.channelDone', { n: done.length, f: files, d: fmtDuration(duration) })
+            : failed.length ? '' : t('exp.none'),
+          ...problems,
+        ].filter(Boolean).join(' · ');
         if (done.some((o) => o.files > 1)) showExportHint();
       }
     } catch (e) {

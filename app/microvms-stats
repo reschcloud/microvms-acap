@@ -36,6 +36,7 @@ cores=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
 [ -n "$cores" ] && [ "$cores" -gt 0 ] || cores=1
 prev_total=0
 prev_idle=0
+umask 022        # der Webserver muss stats.json lesen können
 
 while true; do
     # CPU in Promille seit dem letzten Durchlauf
@@ -92,12 +93,14 @@ while true; do
     # Nur nach erfolgreichem Schreiben atomar veröffentlichen. noclobber (set -C)
     # schreibt nie durch eine fremd angelegte Datei oder einen Symlink hindurch.
     if [ -n "$STATS" ]; then
-        rm -f "$STATS.tmp" 2>/dev/null
-        if (set -C; printf '{"t":%s,"cpu":%s,"cores":%s,"load1":%s,"memTotal":%s,"memAvailable":%s,"temp":%s,"rx":%s,"tx":%s}\n' \
-            "$cs" "$cpu" "$cores" "$load1" "$mem_total" "$mem_avail" "$temp" "$rx" "$tx" > "$STATS.tmp") 2>/dev/null; then
-            chmod 644 "$STATS.tmp" 2>/dev/null
+        if [ -e "$STATS.tmp" ] || [ -L "$STATS.tmp" ]; then rm -f "$STATS.tmp" 2>/dev/null; fi
+        # Ohne Subshell, rm und chmod: jeder Prozess zählt, das läuft alle 3 s.
+        set -C
+        if printf '{"t":%s,"cpu":%s,"cores":%s,"load1":%s,"memTotal":%s,"memAvailable":%s,"temp":%s,"rx":%s,"tx":%s}\n' \
+            "$cs" "$cpu" "$cores" "$load1" "$mem_total" "$mem_avail" "$temp" "$rx" "$tx" 2>/dev/null > "$STATS.tmp"; then
             mv -f "$STATS.tmp" "$STATS" 2>/dev/null || rm -f "$STATS.tmp" 2>/dev/null
         fi
+        set +C
     fi
 
     sleep "$INTERVAL"

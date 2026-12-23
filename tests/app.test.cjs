@@ -1564,6 +1564,25 @@ test('mkvconcat merges equal video parameters and splits when they differ', asyn
   assert.deepEqual(Array.from(alternating.files, (f) => f.firstPart), [0, 1]);
 });
 
+test('one broken part does not cost the rest of a merged export', async () => {
+  const { concat } = loadMkvConcat();
+  const broken = async () => { throw new Error('part gone'); };
+  const cut = async () => {
+    const [bytes] = await new Response(await mkvStream(mkvPart())()).arrayBuffer().then((b) => [new Uint8Array(b)]);
+    return new ReadableStream({ start(c) { c.enqueue(bytes.slice(0, -2)); c.error(new Error('connection lost')); } });
+  };
+  await assert.rejects(concat([mkvStream(mkvPart()), broken]), /part gone/, 'strict without the option');
+  const result = await concat([broken, mkvStream(mkvPart()), cut, mkvStream(mkvPart())],
+    { tolerant: true, startTimes: [1000, 2000, 3000, 4000] });
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].startTimeMs, 2000);
+  assert.deepEqual(Array.from(result.failed, (f) => f.part), [0, 2]);
+  await assert.rejects(concat([broken, broken], { tolerant: true }), /part gone/);
+  const abort = new AbortController();
+  abort.abort();
+  await assert.rejects(concat([mkvStream(mkvPart()), broken], { tolerant: true, signal: abort.signal }));
+});
+
 test('an export downloads immediately without a confirmation dialog', async () => {
   const app = await browser();
   app.route((url) => {
@@ -3458,6 +3477,7 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
   };
   const docEvents = {};
   let stored = list.map((m) => ({ ...m }));
+  let hook = null;
   const json = (body, status = 200) => ({ ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) });
   const context = {
     URLSearchParams, Date, Promise, Map, Set, Array, Number, String, Math, JSON, Error,
@@ -3474,6 +3494,8 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
     addEventListener() {},
     fetch: async (href, init = {}) => {
       const url = new URL(href, 'https://camera.invalid/local/microvms/');
+      const early = await hook?.(url, init);
+      if (early) return early;
       const rawBody = typeof init.body === 'string' ? init.body : '';
       const isForm = /application\/x-www-form-urlencoded/.test(init.headers?.['Content-Type'] || '');
       const body = isForm ? Object.fromEntries(new URLSearchParams(rawBody)) : null;
@@ -3531,6 +3553,7 @@ async function markerPage({ service = true, groups = 'operator viewer', live = t
     stored: () => stored,
     emit: async (type, detail) => { for (const fn of docEvents[type] || []) await fn({ detail }); await tick(); },
     docPress: (target) => { for (const fn of docEvents.pointerdown || []) fn({ target }); },
+    setHook: (fn) => { hook = fn; },
     setDisplayed: (t) => { displayed = t; }, setLive: (on) => { live = on; },
   };
 }
@@ -3603,6 +3626,45 @@ test('an archive marker is a draft until it is saved', async () => {
   page.element('markerText').value = 'Ereignis';
   await page.api.save();
   assert.deepEqual(page.stored().map((m) => [m.time, m.text]), [[fixtureTime, 'Ereignis']]);
+});
+
+test('a slow save closes only its own bar and writes once', async () => {
+  const page = await markerPage({ live: false });
+  await page.api.mark();
+  let release;
+  page.setHook((url) => (url.pathname.endsWith('/bookmarks-edit.cgi') ? new Promise((resolve) => { release = () => resolve(null); }) : null));
+  page.element('markerText').value = 'erste';
+  const saving = page.api.save();
+  await page.api.save();
+  page.setDisplayed(fixtureTime + 90000);
+  await page.api.mark();                       // a second draft while the first is written
+  page.element('markerText').value = 'zweite';
+  release();
+  await saving;
+  assert.deepEqual(page.stored().map((m) => m.text), ['erste']);
+  assert.equal(page.element('markerText').value, 'zweite');
+  assert.ok(page.api.markers.open.draft);
+});
+
+test('a failed poll keeps the known markers', async () => {
+  const page = await markerPage({ list: [{ id: 'x', channel: 1, time: fixtureTime, text: 'a' }] });
+  page.setHook(() => ({ ok: false, status: 502, json: async () => ({}) }));
+  await page.api.reload();
+  assert.equal(page.api.markers.list.length, 1);
+  assert.equal(page.api.markers.available, true);
+});
+
+test('the recording rule is written once at a time and named when incomplete', async () => {
+  const page = await markerPage({ groups: 'admin operator viewer', postDuration: 60000 });
+  // Two channels, but only channel 1 has a rule.
+  assert.match(page.element('markerRecordStatus').textContent, /marker\.record\.partial.*"2"/);
+  page.requests.length = 0;
+  page.element('markerRecord').events.change({ target: { value: '60' } });
+  assert.equal(page.element('markerRecord').disabled, true);
+  page.element('markerRecord').events.change({ target: { value: '120' } });
+  for (let i = 0; i < 30; i++) await tick();
+  assert.equal(page.requests.filter((q) => q.rawBody.includes('AddActionRule')).length, 2, 'one per channel');
+  assert.equal(page.element('markerRecord').disabled, false);
 });
 
 test('viewers see markers but cannot set them', async () => {

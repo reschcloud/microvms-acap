@@ -2,7 +2,7 @@
  * SPDX-FileCopyrightText: 2026 Michael Resch
  * SPDX-License-Identifier: EUPL-1.2
  *
- * Micro VMS camera service (ADR 0032, ADR 0039). The browser stays the user
+ * Micro VMS camera service (ADR 0032, ADR 0038). The browser stays the user
  * interface; this process keeps the app in the Running state, supervises the
  * microvms-stats shell script, serves the marker store and acts as the Hub for
  * external Axis cameras:

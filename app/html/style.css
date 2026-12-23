@@ -161,8 +161,8 @@ label.inline { flex-direction: row; align-items: center; gap: 10px; color: var(-
 label input:not([type="checkbox"]), label select { width: 100%; color: var(--text); }
 
 .pill { height: var(--control); white-space: nowrap; }
-.pill.accent, button.accent { background: var(--accent); color: var(--on-accent); }
-.pill.accent:hover, button.accent:hover { background: var(--accent-hover); }
+.pill.accent, button.accent { background: var(--accent-strong); color: var(--on-accent); }
+.pill.accent:hover, button.accent:hover { background: color-mix(in srgb, var(--accent-strong) 85%, #000); }
 /* Export controls share the yellow of the export frame. */
 .pill.export { background: var(--export); color: var(--on-export); }
 .pill.export:hover { background: #ffe043; }
@@ -305,7 +305,7 @@ label input:not([type="checkbox"]), label select { width: 100%; color: var(--tex
 .tile-icon .icon { width: 16px; height: 16px; }
 button.tile-icon.audio-on,
 .video-grid:not(.layout-1) .video-wrap.active button.tile-icon.audio-on { background: var(--export); color: var(--on-export); }
-.tile-options[open] summary, .tile-icon[aria-expanded="true"] { background: var(--accent); color: var(--on-accent); }
+.tile-options[open] summary, .tile-icon[aria-expanded="true"] { background: var(--accent-strong); color: var(--on-accent); }
 .tile-options { position: relative; display: flex; }
 .tile-options summary { display: inline-flex; align-items: center; justify-content: center; }
 .tile-menu-body {
@@ -378,7 +378,7 @@ button.tile-icon.audio-on,
 .channel-picker-title { padding: 4px 8px 8px; color: var(--muted); }
 .channel-choice { justify-content: flex-start; width: 100%; background: transparent; }
 .channel-choice:hover { background: var(--surface-2); }
-.channel-choice.active { background: var(--accent); color: var(--on-accent); }
+.channel-choice.active { background: var(--accent-strong); color: var(--on-accent); }
 
 /* Clicks go to what is drawn (picture, tabs, empty slot), not to the free grid cell around it. */
 .video-wrap { pointer-events: none; }
@@ -501,8 +501,9 @@ body.no-archive .mode-seg,
 body.no-archive .timeline-panel { display: none !important; }
 /* No storage (no SD card, no NAS): there is nothing to play, so the transport and
    the timeline go away and the tiles take their room. The Archive button stays as
-   a grayed entry point that explains why in its tooltip. */
+   a grayed entry point; the text beside it says why. */
 body.no-storage .transport { visibility: hidden; }
+.archive-reason { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.no-storage .timeline-panel { display: none !important; }
 /* One clock for all tiles; a tile shows its own time only when it differs. */
 .shared-clock { font-weight: var(--fw); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1130,7 +1131,7 @@ body.theater #manualSourceInfo { display: none !important; }
 .marker-bar input { min-width: 160px; }
 .marker-bar input { background: var(--surface); }
 
-/* ---------------------------------------------------------------- External sources (ADR 0039) */
+/* ---------------------------------------------------------------- External sources (ADR 0038) */
 .sources-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .source-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius-s); }
 .source-row input { min-width: 0; flex: 1; }

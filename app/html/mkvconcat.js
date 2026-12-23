@@ -331,8 +331,11 @@
    * @param {number} [opts.startTimeMs]  Wanduhrzeit des Exportbeginns (für DateUTC)
    * @param {number[]} [opts.startTimes] Wanduhrzeit je Teil (für DateUTC und Dateinamen)
    * @param {string} [opts.title]
+   * @param {boolean} [opts.tolerant]   Ein fehlerhafter Teil beendet nicht den ganzen Lauf
+   * @param {AbortSignal} [opts.signal]  Abbruch gilt auch im toleranten Modus
    * @param {(info:{part:number, parts:number, bytes:number}) => void} [opts.onProgress]
-   * @returns {Promise<{files: Array<{blob: Blob, durationMs: number, parts: number, startTimeMs: number|null}>}>}
+   * @returns {Promise<{files: Array<{blob: Blob, durationMs: number, parts: number, startTimeMs: number|null}>,
+   *   failed: Array<{part: number, partial: boolean, error: Error}>}>}  part zählt ab 0; partial: der Anfang ist enthalten
    */
   async function concat(sources, opts = {}) {
     const onProgress = opts.onProgress || (() => {});
@@ -341,6 +344,7 @@
     let totalBytes = 0;
     const groups = [];
     const byKey = new Map();
+    const failed = [];
     let current = null;
 
     const flush = (g) => {
@@ -369,12 +373,7 @@
     };
 
     for (let partIdx = 0; partIdx < sources.length; partIdx++) {
-      const stream = await sources[partIdx]();
-      const r = new StreamReader(stream, (n) => {
-        totalBytes += n;
-        onProgress({ part: partIdx + 1, parts: sources.length, bytes: totalBytes });
-      });
-
+      let r = null;
       let partBase = null;    // erster Cluster-Timecode dieses Teils
       let maxAbs = null;      // größte Blockzeit (absolut, Quelle)
       let lastV = null; let minDelta = Infinity;  // für die Framedauer
@@ -382,99 +381,117 @@
       let partTrackMap = null;
       let partHasVideo = false;
       let partScale = 1000000;
+      try {
+        const stream = await sources[partIdx]();
+        r = new StreamReader(stream, (n) => {
+          totalBytes += n;
+          onProgress({ part: partIdx + 1, parts: sources.length, bytes: totalBytes });
+        });
 
-      // Top-Level
-      while (!(await r.eof())) {
-        const h = await r.readHeader();
-        if (!h) break;
-        if (h.id === ID.EBML) { await r.skip(h.size); continue; }
-        if (h.id !== ID.Segment) { if (h.size < 0) break; await r.skip(h.size); continue; }
-
-        // Segment-Kinder (Segmentgröße wird ignoriert, ein Segment pro Datei)
+        // Top-Level
         while (!(await r.eof())) {
-          const c = await r.readHeader();
-          if (!c) break;
-          if (c.id === ID.Info) {
-            const buf = await r.read(c.size);
-            for (const x of children(buf)) if (x.id === ID.TimecodeScale) partScale = readUint(buf, x.start, x.end);
-          } else if (c.id === ID.Tracks) {
-            const buf = await r.read(c.size);
-            const a = analyzeTracks(buf, includeAudio);
-            partTracks = a;
-            if (!a.videoSig) throw new Error(`No video data in part ${partIdx + 1}`);
-            const key = `${a.videoSig}@${partScale}`;
-            current = byKey.get(key);
-            if (!current) {
-              current = newGroup(a, buf, partIdx, partScale);
-              byKey.set(key, current);
-            }
-            partTrackMap = trackMap(a, current.template, includeAudio);
-          } else if (c.id === ID.Cluster) {
-            if (!partTracks || !current) throw new Error('Cluster before Tracks');
-            // Cluster-Kinder einlesen
-            const end = c.size >= 0 ? r.pos + c.size : Infinity;
-            let tc = 0;
-            const blocks = [];
-            while (r.pos < end) {
-              if (c.size < 0) {
-                const p = await r.peekId();
-                if (!p || LEVEL1.has(p.id)) break;
-              }
-              const ch = await r.readHeader();
-              if (!ch) throw new Error('Unexpected end of cluster');
-              if (ch.id === ID.Timecode) {
-                const b = await r.read(ch.size); tc = readUint(b, 0, b.length);
-              } else if (ch.id === ID.SimpleBlock || ch.id === ID.BlockGroup) {
-                let body = await r.read(ch.size);
-                let info;
-                if (ch.id === ID.SimpleBlock) info = blockInfo(body, 0);
-                else {
-                  for (const x of children(body)) if (x.id === ID.Block) info = blockInfo(body, x.start);
-                  if (info) info.key = false;
-                }
-                if (info) {
-                  const mapped = partTrackMap.get(info.track);
-                  if (mapped == null) continue;      // audio not in the output, or unknown
-                  if (mapped !== info.track) {
-                    body = ch.id === ID.SimpleBlock ? withTrack(body, 0, mapped) : retrackGroup(body, mapped);
-                    info.track = mapped;
-                  }
-                }
-                blocks.push({ id: ch.id, body, info });
-              } else {
-                await r.skip(ch.size);   // Position, PrevSize, Void, CRC ...
-              }
-            }
-            if (c.size >= 0 && r.pos !== end) throw new Error('Invalid cluster size');
-            if (!blocks.length) continue;
-            if (partBase == null) partBase = tc;
-            const newTc = tc - partBase + current.offset;
+          const h = await r.readHeader();
+          if (!h) break;
+          if (h.id === ID.EBML) { await r.skip(h.size); continue; }
+          if (h.id !== ID.Segment) { if (h.size < 0) break; await r.skip(h.size); continue; }
 
-            const parts = [uintEl(ID.Timecode, newTc)];
-            let cueTime = null;
-            for (const b of blocks) {
-              parts.push(el(b.id, b.body));
-              if (!b.info) continue;
-              const abs = tc + b.info.rel;
-              if (maxAbs == null || abs > maxAbs) maxAbs = abs;
-              if (b.info.track === current.videoTrack) {
-                partHasVideo = true;
-                if (cueTime == null && b.info.key) cueTime = newTc + b.info.rel;
-                if (lastV != null && abs !== lastV) minDelta = Math.min(minDelta, Math.abs(abs - lastV));
-                lastV = abs;
+          // Segment-Kinder (Segmentgröße wird ignoriert, ein Segment pro Datei)
+          while (!(await r.eof())) {
+            const c = await r.readHeader();
+            if (!c) break;
+            if (c.id === ID.Info) {
+              const buf = await r.read(c.size);
+              for (const x of children(buf)) if (x.id === ID.TimecodeScale) partScale = readUint(buf, x.start, x.end);
+            } else if (c.id === ID.Tracks) {
+              const buf = await r.read(c.size);
+              const a = analyzeTracks(buf, includeAudio);
+              partTracks = a;
+              if (!a.videoSig) throw new Error(`No video data in part ${partIdx + 1}`);
+              const key = `${a.videoSig}@${partScale}`;
+              current = byKey.get(key);
+              if (!current) {
+                current = newGroup(a, buf, partIdx, partScale);
+                byKey.set(key, current);
               }
+              partTrackMap = trackMap(a, current.template, includeAudio);
+            } else if (c.id === ID.Cluster) {
+              if (!partTracks || !current) throw new Error('Cluster before Tracks');
+              // Cluster-Kinder einlesen
+              const end = c.size >= 0 ? r.pos + c.size : Infinity;
+              let tc = 0;
+              const blocks = [];
+              while (r.pos < end) {
+                if (c.size < 0) {
+                  const p = await r.peekId();
+                  if (!p || LEVEL1.has(p.id)) break;
+                }
+                const ch = await r.readHeader();
+                if (!ch) throw new Error('Unexpected end of cluster');
+                if (ch.id === ID.Timecode) {
+                  const b = await r.read(ch.size); tc = readUint(b, 0, b.length);
+                } else if (ch.id === ID.SimpleBlock || ch.id === ID.BlockGroup) {
+                  let body = await r.read(ch.size);
+                  let info;
+                  if (ch.id === ID.SimpleBlock) info = blockInfo(body, 0);
+                  else {
+                    for (const x of children(body)) if (x.id === ID.Block) info = blockInfo(body, x.start);
+                    if (info) info.key = false;
+                  }
+                  if (info) {
+                    const mapped = partTrackMap.get(info.track);
+                    if (mapped == null) continue;      // audio not in the output, or unknown
+                    if (mapped !== info.track) {
+                      body = ch.id === ID.SimpleBlock ? withTrack(body, 0, mapped) : retrackGroup(body, mapped);
+                      info.track = mapped;
+                    }
+                  }
+                  blocks.push({ id: ch.id, body, info });
+                } else {
+                  await r.skip(ch.size);   // Position, PrevSize, Void, CRC ...
+                }
+              }
+              if (c.size >= 0 && r.pos !== end) throw new Error('Invalid cluster size');
+              if (!blocks.length) continue;
+              if (partBase == null) partBase = tc;
+              const newTc = tc - partBase + current.offset;
+
+              const parts = [uintEl(ID.Timecode, newTc)];
+              let cueTime = null;
+              for (const b of blocks) {
+                parts.push(el(b.id, b.body));
+                if (!b.info) continue;
+                const abs = tc + b.info.rel;
+                if (maxAbs == null || abs > maxAbs) maxAbs = abs;
+                if (b.info.track === current.videoTrack) {
+                  partHasVideo = true;
+                  if (cueTime == null && b.info.key) cueTime = newTc + b.info.rel;
+                  if (lastV != null && abs !== lastV) minDelta = Math.min(minDelta, Math.abs(abs - lastV));
+                  lastV = abs;
+                }
+              }
+              if (cueTime != null) current.cues.push({ time: Math.max(0, cueTime), pos: current.clusterBytes });
+              if (!current.clusterBytes) {
+                // Der Teil, der die Gruppe angelegt hat, kann ohne Bild ausgefallen sein.
+                current.firstPart = partIdx;
+                if (startTimes) current.startTimeMs = Number.isFinite(startTimes[partIdx]) ? startTimes[partIdx] : null;
+              }
+              emit(current, el(ID.Cluster, concatBytes(parts)));
+            } else if (c.size >= 0) {
+              await r.skip(c.size);        // SeekHead, Cues, Tags, Chapters, Void ...
+            } else {
+              throw new Error(`Unknown-size element not supported (0x${c.id.toString(16)})`);
             }
-            if (cueTime != null) current.cues.push({ time: Math.max(0, cueTime), pos: current.clusterBytes });
-            emit(current, el(ID.Cluster, concatBytes(parts)));
-          } else if (c.size >= 0) {
-            await r.skip(c.size);        // SeekHead, Cues, Tags, Chapters, Void ...
-          } else {
-            throw new Error(`Unknown-size element not supported (0x${c.id.toString(16)})`);
           }
         }
-      }
 
-      if (partBase == null || maxAbs == null || !partHasVideo) throw new Error(`No video data in part ${partIdx + 1}`);
+        if (partBase == null || maxAbs == null || !partHasVideo) throw new Error(`No video data in part ${partIdx + 1}`);
+      } catch (error) {
+        r?.reader.cancel().catch(() => {});
+        if (!opts.tolerant || opts.signal?.aborted || error?.name === 'AbortError') throw error;
+        // Cluster werden nur vollständig geschrieben: Was schon da ist, bleibt brauchbar.
+        failed.push({ part: partIdx, partial: partBase != null && partHasVideo, error });
+        if (partBase == null || maxAbs == null) continue;
+      }
       r.reader.releaseLock();
       // nächster Teil schließt nahtlos an: letzte Blockzeit + eine Framedauer
       let frame = minDelta;
@@ -483,7 +500,7 @@
       current.parts += 1;
     }
 
-    const files = groups.map((g) => {
+    const files = groups.filter((g) => g.clusterBytes > 0).map((g) => {
       flush(g);
       const durationMs = g.offset * (g.timecodeScale / 1e6);
       const infoParts = [
@@ -523,8 +540,8 @@
       return { blob, durationMs, parts: g.parts, startTimeMs: g.startTimeMs ?? null, firstPart: g.firstPart };
     });
 
-    if (!files.length) throw new Error('No video data found in export');
-    return { files };
+    if (!files.length) throw failed[0]?.error || new Error('No video data found in export');
+    return { files, failed };
   }
 
   global.MkvConcat = { concat, MkvConcatIncompatibleError };
