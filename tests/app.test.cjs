@@ -18,7 +18,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
     flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate, downloadRate, recordDownload,
-    compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn };
+    compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn, superviseStreams, retryDelay, retryWaiting };
 })();`);
 
 function xml(name, attrs = {}, children = []) {
@@ -119,7 +119,7 @@ const mkvStream = (bytes) => async () => new ReadableStream({
 });
 
 async function browser({ route: startRoute, session, mediaSource, managedMediaSource, phone = false, referrer = '', stored = {} } = {}) {
-  const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [], reloads = [];
+  const nodes = new Map(), requests = [], messages = [], downloads = [], names = [], intervals = [], reloads = [], timers = [];
   const local = new Map(Object.entries(stored));
   const rectangles = [];
   const canvasContext = new Proxy({}, { get: (ctx, key) => ctx[key] ?? (() => {}) });
@@ -200,7 +200,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
       const json = async () => (typeof body === 'string' ? (body.trim().startsWith('{') ? JSON.parse(body) : {}) : (body ?? {}));
       return body?.ok === false ? body : { ok: true, text: async () => body, json };
     },
-    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, setTimeout() {}, clearTimeout() {}, addEventListener() {},
+    setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; }, setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; }, clearTimeout() {}, addEventListener() {},
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
     confirm: (msg) => { messages.push(msg); return options?.confirm ?? true; },
     I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : ''), lang: 'de' },
@@ -218,7 +218,7 @@ async function browser({ route: startRoute, session, mediaSource, managedMediaSo
   vm.runInNewContext(source, context);
   await tick();
   requests.length = 0;
-  return { ...context.testApp, element, requests, messages, downloads, names, rectangles, local, intervals, reloads, win: context,
+  return { ...context.testApp, element, requests, messages, downloads, names, rectangles, local, intervals, reloads, timers, win: context,
     route(fn) { handler = (url, opts) => fn(url, opts) ?? defaults(url, opts); },
     options(value) { options = value; },
   };
@@ -806,6 +806,104 @@ test('an unplayable auto profile falls back to the camera default once', async (
   assert.ok(!tile.pipeline.parameters.some((p) => p.startsWith('streamprofile=')));
   tile.pipeline.rtsp.onError(new Error('again'));
   assert.equal(tile.streamStatus, 'error');
+});
+
+/** A live tile that is running: the picture moves and packets arrive. */
+function runningTile(app, now = Date.now()) {
+  const tile = app.state.tiles[0];
+  app.goLive(true, tile);
+  app.element('video').events.playing();
+  tile.pipeline.tap({ type: 2, data: new Uint8Array(12) });
+  tile.lastData = now;
+  return tile;
+}
+
+test('a live stream that falls silent is asked for again, with growing pauses, until it returns', async () => {
+  const app = await browser();
+  const t0 = Date.now();
+  const tile = runningTile(app, t0);
+  const first = tile.pipeline;
+  for (let s = 1; s <= 8; s++) { tile.video.currentTime = s; app.superviseStreams(t0 + s * 1000); }
+  assert.equal(tile.pipeline, first, 'a short pause is normal');
+  app.timers.length = 0;
+  for (let s = 9; s <= 11; s++) app.superviseStreams(t0 + s * 1000);
+  assert.equal(tile.pipeline, null, 'reported dead after about ten seconds');
+  assert.notEqual(tile.streamStatus, 'playing', 'the tile no longer claims to be live');
+
+  const pauses = [];
+  for (let i = 0; i < 8; i++) {
+    const { fn, ms } = app.timers.at(-1);
+    pauses.push(ms);
+    fn();
+    assert.ok(tile.pipeline, 'tried again');
+    tile.lose('silent');
+  }
+  assert.ok(pauses[0] <= 2500 && pauses[3] >= 12000 && pauses[3] <= 20000);
+  assert.ok(pauses.every((ms) => ms <= 75000), 'never longer than about a minute');
+
+  app.retryWaiting();
+  assert.ok(tile.pipeline, 'back online: no waiting');
+});
+
+test('a late timer after sleep is not a dead stream', async () => {
+  const app = await browser();
+  const t0 = Date.now();
+  const tile = runningTile(app, t0);
+  const { pipeline } = tile;
+  app.superviseStreams(t0 + 3600 * 1000);
+  tile.pipeline.tap({ type: 3, data: new Uint8Array(8) });
+  tile.lastData = t0 + 3601 * 1000;
+  app.superviseStreams(t0 + 3601 * 1000);
+  assert.equal(tile.pipeline, pipeline);
+});
+
+test('packets without a moving picture restart the stream', async () => {
+  const app = await browser();
+  const t0 = Date.now();
+  const tile = runningTile(app, t0);
+  for (let s = 1; s <= 20; s++) { tile.lastData = t0 + s * 1000; app.superviseStreams(t0 + s * 1000); }
+  assert.equal(tile.pipeline, null);
+});
+
+test('live view that lags behind catches up or jumps to the live edge', async () => {
+  const app = await browser();
+  const t0 = Date.now();
+  const tile = runningTile(app, t0);
+  const { video } = tile;
+  const buffered = (end) => { video.buffered = { length: 1, start: () => 0, end: () => end }; };
+  const tickAt = (s) => { tile.lastData = t0 + s * 1000; app.superviseStreams(t0 + s * 1000); };
+  video.currentTime = 10;
+  buffered(14); tickAt(1);
+  assert.equal(video.playbackRate, 1.1);
+  buffered(10.5); tickAt(2);
+  assert.equal(video.playbackRate, 1);
+  buffered(40); tickAt(3);
+  assert.equal(video.currentTime, 39.5);
+});
+
+test('an unreachable camera keeps the chosen resolution and is asked again', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  app.state.streamProfiles = [{ name: 'big', parameters: 'resolution=3840x2160' }];
+  app.goLive();
+  app.timers.at(-1).fn();                          // no answer within 15 s
+  assert.equal(tile.autoFallback, false, 'nothing says that the profile is the problem');
+  assert.equal(tile.streamStatus, 'error');
+  app.timers.at(-1).fn();
+  assert.ok(tile.pipeline.parameters.includes('streamprofile=big'));
+});
+
+test('missing rights are final, other refusals are asked again later', async () => {
+  const app = await browser();
+  const tile = app.state.tiles[0];
+  tile.autoFallback = true;
+  app.goLive(false, tile);
+  app.timers.length = 0;
+  tile.pipeline.rtsp.onError(new Error('RTSP/1.0 403 Forbidden'));
+  assert.equal(app.timers.filter((x) => x.ms > 7000).length, 0);
+  app.goLive(false, tile);
+  tile.pipeline.rtsp.onError(new Error('RTSP/1.0 503 Service Unavailable'));
+  assert.ok(app.timers.at(-1).ms >= 45000);
 });
 
 test('export mode keeps the timeline and lets you draw a range to resize and move', async () => {
@@ -2896,6 +2994,20 @@ test('an external source adds its channels and streams directly to the camera', 
   assert.equal(ws.tokenUri, `/local/microvms/stream-token.cgi?source=${SRC_ID}`);
   assert.equal(tile.pipeline.opts.rtsp.hostname, '192.0.2.20');
   assert.ok(tile.pipeline.parameters.some((p) => p === 'camera=1'));
+
+  // The scheme that delivered a picture is kept over an outage.
+  const { video } = tile;
+  tile.streamStatus = 'connecting';
+  app.win.location.protocol = 'http:';
+  app.goLive(true, tile);
+  assert.match(tile.pipeline.opts.ws.uri, /^ws:/);
+  video.events.playing();
+  tile.lose('silent');
+  for (let i = 0; i < 2; i++) {
+    app.timers.at(-1).fn();                        // retry
+    assert.match(tile.pipeline.opts.ws.uri, /^ws:/);
+    app.timers.at(-1).fn();                        // times out again
+  }
 
   app.requests.length = 0;
   await app.loadChannels();

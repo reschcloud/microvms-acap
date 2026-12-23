@@ -46,5 +46,6 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0038](0038-external-cameras-at-the-hub.md) | External cameras through the Hub with direct media streams | accepted, NTP failure handling and discovery refined by 0039, NTP server list superseded by 0040, proxy allow-list refined by 0042 |
 | [0039](0039-hub-discovery-and-ntp-fallback.md) | Automatic Axis camera discovery and best-effort NTP setup | accepted, NTP server list superseded by 0040 |
 | [0040](0040-hub-as-only-ntp-server.md) | The Hub is the only configured NTP server of added cameras | accepted |
-| [0041](0041-stream-diagnostics-and-ws-fallback.md) | Stream diagnostics in the app log and ws/wss fallback | accepted |
+| [0041](0041-stream-diagnostics-and-ws-fallback.md) | Stream diagnostics in the app log and ws/wss fallback | accepted, fallback refined by 0043 |
 | [0042](0042-exact-allow-list-in-the-hub-proxy.md) | The Hub proxy forwards only exactly described calls | accepted |
+| [0043](0043-streams-recover-by-themselves.md) | Streams notice their own failure and recover without a click | accepted |

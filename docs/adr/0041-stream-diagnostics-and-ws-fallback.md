@@ -1,6 +1,6 @@
 # 0041 – Stream diagnostics in the app log and ws/wss fallback
 
-- Status: accepted
+- Status: accepted, fallback refined by 0043
 - Date: 2026-12-18
 
 ## Context

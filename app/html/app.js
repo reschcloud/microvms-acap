@@ -89,6 +89,7 @@
     sourceCatalogs: new Map(),   // source id -> record source ids
     sourceProfiles: new Map(),   // source id -> stream profiles
     sourceLadders: new Map(),    // source id -> resolution ladder
+    wsSchemes: new Map(),        // source id -> WebSocket scheme that delivered a picture
     localRole: { admin: false, operator: false, viewer: true },
   };
 
@@ -133,6 +134,13 @@
       syncWall: null,
       baseCt: null,
       pausedAt: null,
+      retries: 0,                  // failed attempts since the stream last ran stably
+      lastData: null,              // arrival of the last RTP/RTCP packet of this pipeline
+      silentTicks: 0,              // consecutive watch ticks without packets or progress
+      progress: null,              // { ct, at }: media time last seen moving
+      playingSince: null,
+      lose: null,                  // reports the current pipeline as dead (startPipeline)
+      wsOpened: false,             // the WebSocket of this pipeline was open
       wsScheme: null,              // external stream: 'ws' | 'wss' currently tried
       wsAlternativeTried: false,   // external stream: retried with the other scheme once
       loggedPlaying: false,
@@ -777,9 +785,7 @@
   }
 
   function loadTilePreferences(tile) {
-    tile.autoFallback = false;
-    tile.wsScheme = null;
-    tile.wsAlternativeTried = false;
+    forgetFailures(tile);
     tile.loggedPlaying = false;
     tile.audioFailed = false;
     tile.audioAnyCodec = false;
@@ -794,6 +800,14 @@
     tile.audio = store.get(`audio.${tile.channel}`) === '1';
     tile.muteUntilPlaying = tile.audio;
     applyTileMuted(tile);
+  }
+
+  /** A fresh start: nothing learned from earlier failures of this tile applies. */
+  function forgetFailures(tile) {
+    tile.autoFallback = false;
+    tile.wsScheme = null;
+    tile.wsAlternativeTried = false;
+    tile.retries = 0;
   }
 
   function saveTilePreferences(tile) {
@@ -1450,7 +1464,96 @@
     return line.replace(/^RTSP\/\d\.\d\s+/, '') || (err?.code ? String(err.code) : '');
   }
 
-  function startPipeline(tile, parameters, offsetSec, retryLive = true, clockStart = null) {
+  // ---- Recovery (ADR 0043) ------------------------------------------------------
+  // A stream that fails or falls silent is asked for again, for as long as the tile
+  // should show it: a control room has nobody to press "Live" after a network outage.
+
+  const RETRY_FIRST_MS = 2000;
+  const RETRY_MAX_MS = 60 * 1000;
+  const RETRY_REJECTED_MS = 60 * 1000;  // the camera answered "no": do not hammer it
+  const STABLE_MS = 30 * 1000;          // running this long forgets earlier failures
+  const SILENT_MS = 8000;               // cameras send RTCP every few seconds even without motion
+  const STALLED_MS = 15000;             // packets arrive, but the picture does not move
+  const SILENT_TICKS = 3;               // a late timer (sleep, hidden tab) is not a dead stream
+
+  /** 2, 4, 8 … 60 s with ±25 %, so that many tiles and browsers do not come back at once. */
+  function retryDelay(retries, rejected = false) {
+    const base = rejected ? RETRY_REJECTED_MS : Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.min(retries, 10));
+    return Math.round(base * (0.75 + Math.random() * 0.5));
+  }
+
+  function retryStream(tile, wall) {
+    // Start over with the scheme that worked before, or with the default order.
+    tile.wsScheme = null;
+    tile.wsAlternativeTried = false;
+    if (tile.mode === 'live') { goLive(false, tile); return; }
+    const time = sharedClockRunning(tile) ? sharedClockTime(visibleTiles().filter((other) => other !== tile)) : wall;
+    playAt(time, { tile, reuseManual: true });
+  }
+
+  function scheduleRetry(tile, wall, rejected) {
+    const intent = tile.intent;
+    const closedGen = tile.generation;
+    const run = () => {
+      if (tile.generation !== closedGen || !isCurrentIntent(intent, tile)) return;
+      clearTimeout(tile.streamTimer);
+      tile.retryNow = null;
+      retryStream(tile, wall);
+    };
+    tile.streamTimer = setTimeout(run, retryDelay(tile.retries, rejected));
+    tile.retryNow = rejected ? null : run;
+    tile.retries++;
+  }
+
+  /** Back online or back in view: do not sit out the rest of a long wait. */
+  function retryWaiting() {
+    for (const tile of visibleTiles()) if (!tile.pipeline) tile.retryNow?.();
+  }
+
+  const LAG_JUMP_S = 8;
+  const LAG_CATCH_UP_S = 2.5;
+  const LAG_DONE_S = 1;
+
+  /** Seconds of video that are buffered ahead of the picture. */
+  function bufferLag(video) {
+    const b = video?.buffered;
+    return b?.length ? b.end(b.length - 1) - (video.currentTime || 0) : 0;
+  }
+
+  /** Live view falls behind after every hiccup; nothing else ever brings it back. */
+  function catchUpLive(tile) {
+    const { video } = tile;
+    const lag = bufferLag(video);
+    if (lag > LAG_JUMP_S) {
+      video.currentTime = video.buffered.end(video.buffered.length - 1) - 0.5;
+      video.playbackRate = 1;
+    } else if (lag > LAG_CATCH_UP_S) video.playbackRate = 1.1;
+    else if (lag < LAG_DONE_S && video.playbackRate !== 1) video.playbackRate = 1;
+  }
+
+  /** 1 s tick: finds dead streams, forgets old failures and keeps live view live. */
+  function superviseStreams(now = Date.now()) {
+    const hidden = document.visibilityState === 'hidden';   // browsers may stop hidden pictures
+    for (const tile of visibleTiles()) {
+      if (!tile.pipeline || tile.streamStatus !== 'playing' || tile.pendingSeek != null || tile.lastData == null) continue;
+      const ct = tile.video.currentTime || 0;
+      if (hidden || tile.progress?.ct !== ct) tile.progress = { ct, at: now };
+      // Recorded footage may arrive ahead of time: silence matters once it is used up.
+      const silent = now - tile.lastData > SILENT_MS && (tile.mode === 'live' || bufferLag(tile.video) < 0.5);
+      const stalled = now - tile.progress.at > STALLED_MS;
+      tile.silentTicks = silent || stalled ? tile.silentTicks + 1 : 0;
+      if (tile.silentTicks >= SILENT_TICKS) {
+        const end = tile.rec?.stop;
+        if (tile.mode === 'playback' && end != null && Math.abs(currentWall(tile) - end) < 5000) onRecordingEnded(tile);
+        else tile.lose?.(silent ? 'silent' : 'stalled');
+        continue;
+      }
+      if (now - (tile.playingSince ?? now) > STABLE_MS) tile.retries = 0;
+      if (tile.mode === 'live' && !tile.video.paused) catchUpLive(tile);
+    }
+  }
+
+  function startPipeline(tile, parameters, offsetSec, clockStart = null) {
     stopPipeline(tile);
     const gen = tile.generation;
     const video = tile.video;
@@ -1458,6 +1561,12 @@
     tile.baseCt = null;
     tile.lastFrame = null;
     tile.noRecording = false;
+    tile.lastData = null;
+    tile.silentTicks = 0;
+    tile.progress = null;
+    tile.playingSince = null;
+    tile.wsOpened = false;
+    video.playbackRate = 1;
     tile.el.classList.remove('no-recording');
     setStreamStatus(tile, 'connecting', t('video.connecting'));
     if (!MSL?.Html5VideoPipeline) { setStreamStatus(tile, 'error', t('video.libMissing')); return; }
@@ -1481,14 +1590,20 @@
       logStream(stage === 'close' ? 'stream-close' : 'stream-fail',
         `stage=${stage || '?'} msg=${msg}${reason ? ` reason=${reason}` : ''}${reconnect ? ' reconnect=1' : ''}`);
       const lastWall = currentWall(tile);
+      const hadData = tile.lastData != null;
+      const opened = tile.wsOpened;
+      const known = external ? state.wsSchemes.get(external.id) : null;
       stopPipeline(tile);
-      if (reconnect && (retryLive || tile.streamStatus === 'playing') && tile.mode === 'live' && tile.pendingSeek == null) {
+      const isPlayback = tile.mode === 'playback';
+      if (isPlayback) {
+        // Keep the time on screen: nothing of the dead stream may define it any more.
+        tile.startWall = lastWall;
+        tile.syncWall = tile.baseCt = tile.cameraStart = null;
+      }
+      const waiting = tile.pendingSeek == null && (tile.mode === 'live' || isPlayback);
+      if (reconnect && waiting) {
         setStreamStatus(tile, 'connecting', t('video.reconnect'));
-        const intent = tile.intent;
-        const closedGen = tile.generation;
-        tile.streamTimer = setTimeout(() => {
-          if (tile.generation === closedGen && isCurrentIntent(intent, tile)) goLive(false, tile);
-        }, 2000);
+        scheduleRetry(tile, lastWall, false);
       } else if (rejected && parameters.includes('audiocodec=aac') && !tile.audioAnyCodec && tile.pendingSeek == null) {
         // Intercoms often refuse AAC and only send their configured codec (G.711): ask for that.
         tile.audioAnyCodec = true;
@@ -1506,7 +1621,7 @@
         toast(t('tile.audio.failed', { reason: reason || '?' }), true);
         if (tile.mode === 'live') goLive(false, tile);
         else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
-      } else if (external && !tile.wsAlternativeTried && tile.pendingSeek == null
+      } else if (external && !opened && !known && !tile.wsAlternativeTried && tile.pendingSeek == null
         && (tile.wsScheme === 'ws' || (tile.wsScheme === 'wss'
              && !(typeof location !== 'undefined' && location.protocol === 'https:')))) {
         const alt = tile.wsScheme === 'ws' ? 'wss' : 'ws';
@@ -1516,18 +1631,19 @@
         if (tile.mode === 'live') goLive(false, tile);
         else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
       } else if (tile.mode === 'live' && tile.pendingSeek == null && !tile.autoFallback
-        && isAutoStream(tile) && (state.resolutionLadder?.length || autoProfileName())) {
-        // The automatically chosen profile may not be playable here: retry once with the camera default.
+        && (rejected || hadData) && isAutoStream(tile) && (state.resolutionLadder?.length || autoProfileName())) {
+        // Refused or not playable (not just unreachable): retry once with the camera default.
         tile.autoFallback = true;
         goLive(false, tile);
       } else {
-        if (tile.mode === 'playback') {
-          tile.startWall = lastWall;
-          tile.syncWall = tile.baseCt = null;
-        }
         setStreamStatus(tile, 'error', msg);
+        // A camera that switched to HTTPS only: forget the scheme that used to work.
+        if (known && !opened && tile.retries >= 2) state.wsSchemes.delete(external.id);
+        // No rights will still be no rights in a minute.
+        if (waiting && !/^40[13]\b/.test(reason)) scheduleRetry(tile, lastWall, rejected);
       }
     };
+    tile.lose = (stage) => fail(t('video.disconnected'), { reconnect: true, stage });
     // Media streams stay direct: local camera on the same origin, external
     // cameras from the browser straight to the camera (ADR 0039). The hub only
     // issues the short-lived rtspwssession token.
@@ -1539,8 +1655,8 @@
         const pageIsHttp = typeof location !== 'undefined' && location.protocol === 'http:';
         const defaultScheme = base.protocol === 'https:' ? 'wss' : 'ws';
         if (!tile.wsScheme) {
-          // A plain page avoids a self-signed remote certificate when possible.
-          tile.wsScheme = (pageIsHttp && defaultScheme === 'wss') ? 'ws' : defaultScheme;
+          // What worked before; else a plain page avoids a self-signed remote certificate.
+          tile.wsScheme = state.wsSchemes.get(external.id) || ((pageIsHttp && defaultScheme === 'wss') ? 'ws' : defaultScheme);
         }
         if (!pageIsHttp && tile.wsScheme === 'ws') tile.wsScheme = 'wss';   // mixed content would block ws
         const scheme = tile.wsScheme;
@@ -1590,7 +1706,7 @@
         });
       }
     };
-    pipeline.onServerClose = () => {
+    const closed = () => {
       if (gen !== tile.generation) return;
       if (tile.mode === 'playback' && tile.pendingSeek == null && tile.rec?.stop != null && Math.abs(currentWall(tile) - tile.rec.stop) < 2000) {
         onRecordingEnded(tile);
@@ -1598,6 +1714,7 @@
         fail(t('video.disconnected'), { reconnect: true, stage: 'close' });
       }
     };
+    pipeline.onServerClose = closed;
     pipeline.rtsp.onError = (err) => {
       const reason = rtspReason(err);
       if (requestedAudio) console.warn('Micro VMS: RTSP rejected a request with audio', parameters, err?.message || err);
@@ -1614,6 +1731,9 @@
           try { pipeline.close(); } catch (e) { /* ignore */ }
           return;
         }
+        tile.wsOpened = true;
+        // The library reports only an orderly close (1001); a lost connection just ends.
+        pipeline._src?.incoming?.once?.('end', closed);
         logStream('stream-ws-open', 'websocket open');
         pipeline.rtsp.play(offsetSec || 0);
         return video.play().catch((err) => {
@@ -1646,7 +1766,8 @@
     return params;
   }
 
-  function goLive(retryLive = true, tile = activeTile()) {
+  /** `fresh`: asked for by the user or the app, not a retry after a failure. */
+  function goLive(fresh = true, tile = activeTile()) {
     if (tile.channel == null) {
       stopPipeline(tile);
       tile.mode = 'paused';
@@ -1657,10 +1778,11 @@
       return;
     }
     newPlaybackIntent(tile);
+    if (fresh) forgetFailures(tile);
     tile.mode = 'live';
     tile.rec = null;
     tile.pausedAt = null;
-    startPipeline(tile, liveParameters(tile), 0, retryLive);
+    startPipeline(tile, liveParameters(tile), 0);
   }
 
   function footageAt(channel, time) {
@@ -1702,7 +1824,7 @@
     tile.startWall = time;
     tile.pausedAt = null;
     startPipeline(tile, [`recordingid=${encodeURIComponent(rec.id)}`, ...audioParams(tile, rec)],
-      Math.max(0, (time - rec.start) / 1000), true, time);
+      Math.max(0, (time - rec.start) / 1000), time);
   }
 
   function offerRecordings(tile, intent, time, choices) {
@@ -1823,7 +1945,10 @@
     tile.muteUntilPlaying = false;
     applyTileMuted(tile);
     if (tile.baseCt == null) tile.baseCt = tile.video.currentTime || 0;
+    tile.playingSince ??= Date.now();
     setStreamStatus(tile, 'playing');
+    const external = tile.channel == null ? null : sourceById(sourceOfChannel(tile.channel));
+    if (external && tile.wsScheme) state.wsSchemes.set(external.id, tile.wsScheme);
     if (!tile.loggedPlaying && tile.channel != null) {
       const info = channelInfo(tile.channel);
       const source = sourceById(info.source);
@@ -2271,6 +2396,7 @@
   }
 
   const MSG_RTP = MSL?.MessageType?.RTP ?? 2;
+  const MSG_RTCP = MSL?.MessageType?.RTCP ?? 3;
   const MSG_SDP = MSL?.MessageType?.SDP ?? 5;
 
   const H264_PROFILES = { 66: 'Baseline', 77: 'Main', 88: 'Extended', 100: 'High' };
@@ -2312,6 +2438,7 @@
     let next = 0;
     const handle = (msg) => {
       if (gen !== tile.generation) return;
+      if (msg.type === MSG_RTP || msg.type === MSG_RTCP) tile.lastData = Date.now();
       if (msg.type === MSG_SDP) {
         tile.streamInfo = describeSdp(msg.sdp);
         if (!withAudio) return;
@@ -5214,8 +5341,12 @@
   };
   for (const type of ['touchend', 'click', 'keydown']) document.addEventListener?.(type, resumeAudio, { capture: true });
   document.addEventListener?.('visibilitychange', () => {
-    if (document.visibilityState !== 'hidden') updatePing();
+    if (document.visibilityState === 'hidden') return;
+    updatePing();
+    retryWaiting();
   });
+  window.addEventListener('online', retryWaiting);
+  setInterval(superviseStreams, 1000);
   setInterval(updateBandwidth, 1000);
   setInterval(updateDeviceLoad, 3000);
   setInterval(updatePing, 5000);
