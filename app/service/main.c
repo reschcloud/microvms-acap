@@ -30,8 +30,10 @@
 #include <errno.h>
 #include <fcgiapp.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,23 +58,36 @@
 #endif
 #define STALL_BYTES 200L
 
+/* Requests run side by side (ADR 0044): a camera that hangs holds up one worker,
+ * not the markers and the other cameras. */
+#define WORKERS 12
+#define WORKER_STACK (512 * 1024)
+#define EXPORTS_MAX 2           /* an export keeps a small CPU busy for minutes */
+#define SOURCE_CALLS_MAX 6      /* calls to one camera at the same time */
+#define CALL_WAIT_MS 2000
+#define DOWN_MS 10000           /* an unreachable camera is not tried again before */
+#define PROBE_MS 6000
+#define SLOW_MS 2000            /* calls that took longer are logged */
+
+/* Guards the stores, the status and the transfer list. Never held during network I/O. */
+static pthread_mutex_t data_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t provision_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t discover_lock = PTHREAD_MUTEX_INITIALIZER;
+static void lock_data(void) { pthread_mutex_lock(&data_lock); }
+static void unlock_data(void) { pthread_mutex_unlock(&data_lock); }
+
 static store markers;
 static sources cam_sources;
 static source_status cam_status[SOURCES_MAX];
 /* The file exists but could not be read: writing now would replace it with an
  * empty list, so changes are refused until a later read succeeds. */
 static int markers_unread, sources_unread;
-static volatile sig_atomic_t stopping;
+static atomic_int stopping;
 static int ntp_ok;
 
 static int read_body(FCGX_Request *req, char *buf, size_t size);
 
-/* SIGTERM from the app framework: finish the current request, then leave. */
-static void on_term(int sig) {
-    (void)sig;
-    stopping = 1;
-    FCGX_ShutdownPending();
-}
+static _Thread_local char request_body[BODY_MAX];
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -105,6 +120,10 @@ static void *supervise_stats(void *arg) {
     for (;;) {
         pid_t pid = fork();
         if (pid == 0) {
+            /* The service blocks its end signals (main); the script must not inherit that. */
+            sigset_t none;
+            sigemptyset(&none);
+            sigprocmask(SIG_SETMASK, &none, NULL);
             prctl(PR_SET_PDEATHSIG, SIGTERM);
             if (getppid() == 1) _exit(0);
             execl(STATS_SCRIPT, STATS_SCRIPT, (char *)NULL);
@@ -203,7 +222,7 @@ static void reply(FCGX_Request *req, int status, const char *json) {
     const char *text = status == 200 ? "OK" : status == 400 ? "Bad Request" : status == 401 ? "Unauthorized"
         : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed"
         : status == 413 ? "Payload Too Large" : status == 502 ? "Bad Gateway" : status == 507 ? "Insufficient Storage"
-        : status == 504 ? "Gateway Timeout" : "Internal Server Error";
+        : status == 503 ? "Service Unavailable" : status == 504 ? "Gateway Timeout" : "Internal Server Error";
     FCGX_FPrintF(req->out,
                  "Status: %d %s\r\nContent-Type: application/json; charset=utf-8\r\n"
                  "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s",
@@ -250,6 +269,7 @@ typedef struct {
     char local_ip[64];
     sbuf body;
     CURLcode code;
+    int connected;              /* the camera was reached, whatever came of it */
     int too_large;
 } http_result;
 
@@ -312,25 +332,54 @@ static int upstream_status(const char *code) {
     return !strcmp(code, "timeout") || !strcmp(code, "unreachable") || !strcmp(code, "tls") ? 504 : 502;
 }
 
-static int http_request(const source *src, const char *method, const char *path,
-                        const char *body, const char *content_type,
-                        const char *username, const char *password, http_result *out) {
-    http_result_init(out);
-    out->code = CURLE_OK;
-    CURL *curl = curl_easy_init();
-    if (!curl) { out->code = CURLE_FAILED_INIT; return 0; }
-    char url[SOURCE_URL_MAX + 2048];
-    if (snprintf(url, sizeof url, "%s%s", src ? src->url : "", path) >= (int)sizeof url) {
-        curl_easy_cleanup(curl);
-        out->code = CURLE_URL_MALFORMAT;
-        return 0;
-    }
-    char userpwd[SOURCE_USER_MAX + SOURCE_PASS_MAX + 4];
-    snprintf(userpwd, sizeof userpwd, "%s:%s", username ? username : "", password ? password : "");
-    int is_post = method && strcmp(method, "GET") != 0;
+/* Finished curl handles keep their connection, which saves the next call to the same
+ * camera the TCP and TLS handshake: most of its cost on a small ARM CPU. */
+#define IDLE_MAX 8
+static struct { CURL *curl; char id[SOURCE_ID_LEN + 1]; int64_t since; } idle[IDLE_MAX];
+static pthread_mutex_t idle_lock = PTHREAD_MUTEX_INITIALIZER;
 
+static CURL *curl_take(const char *id) {
+    CURL *curl = NULL;
+    pthread_mutex_lock(&idle_lock);
+    for (size_t i = 0; i < IDLE_MAX && !curl && id[0]; i++) {
+        if (!idle[i].curl || strcmp(idle[i].id, id)) continue;
+        curl = idle[i].curl;
+        idle[i].curl = NULL;
+    }
+    pthread_mutex_unlock(&idle_lock);
+    return curl ? curl : curl_easy_init();
+}
+
+static void curl_give(CURL *curl, const char *id, int usable) {
+    if (usable && id[0]) {
+        curl_easy_reset(curl);          /* forgets the login, keeps the connection */
+        pthread_mutex_lock(&idle_lock);
+        size_t slot = 0;
+        for (size_t i = 0; i < IDLE_MAX; i++) {
+            if (!idle[i].curl) { slot = i; break; }
+            if (idle[i].since < idle[slot].since) slot = i;
+        }
+        CURL *old = idle[slot].curl;
+        idle[slot].curl = curl;
+        idle[slot].since = mono_ms();
+        snprintf(idle[slot].id, sizeof idle[slot].id, "%s", id);
+        pthread_mutex_unlock(&idle_lock);
+        curl = old;
+    }
+    if (curl) curl_easy_cleanup(curl);
+}
+
+static int was_connected(CURL *curl) {
+    long sent = 0;                  /* bytes of request: none without a connection */
+    curl_easy_getinfo(curl, CURLINFO_REQUEST_SIZE, &sent);
+    return sent > 0;
+}
+
+static void curl_common(CURL *curl, const char *url, const char *username, const char *password) {
+    char userpwd[SOURCE_USER_MAX + SOURCE_PASS_MAX + 4];
     curl_easy_setopt(curl, CURLOPT_URL, url);
     if (username && *username) {
+        snprintf(userpwd, sizeof userpwd, "%s:%s", username, password ? password : "");
         curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
         curl_easy_setopt(curl, CURLOPT_HTTPAUTH, auth_methods(url));
     }
@@ -339,11 +388,85 @@ static int http_request(const source *src, const char *method, const char *path,
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);   /* send exactly the checked path */
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
+    curl_easy_setopt(curl, CURLOPT_MAXCONNECTS, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Micro VMS Hub");
+}
+
+/* Calls to one source at the same time and whether it can be reached at all. Without
+ * this one camera that is switched off would tie up every worker for 5 s per call. */
+#define LINKS_MAX (SOURCES_MAX + 4)
+static struct link { char id[SOURCE_ID_LEN + 1]; int calls; int64_t down_until; const char *code; } links[LINKS_MAX];
+static pthread_mutex_t link_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t link_left = PTHREAD_COND_INITIALIZER;
+
+static struct link *link_of(const char *id) {
+    struct link *spare = NULL;
+    for (size_t i = 0; i < LINKS_MAX; i++) {
+        if (!strcmp(links[i].id, id)) return &links[i];
+        if (!links[i].calls && (!spare || links[i].down_until < spare->down_until)) spare = &links[i];
+    }
+    if (spare) {
+        memset(spare, 0, sizeof *spare);
+        snprintf(spare->id, sizeof spare->id, "%s", id);
+    }
+    return spare;
+}
+
+/* NULL = go ahead (then link_leave), else the error code to answer with at once.
+ * An `urgent` call (PTZ: a stop must get through) is never refused. */
+static const char *link_enter(const char *id, int urgent) {
+    const char *refused = NULL;
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_sec += CALL_WAIT_MS / 1000;
+    pthread_mutex_lock(&link_lock);
+    struct link *l = link_of(id);
+    while (l && !urgent && !refused) {
+        int64_t now = mono_ms();
+        if (l->down_until > now) refused = l->code;
+        else if (l->calls < SOURCE_CALLS_MAX) {
+            if (l->down_until) l->down_until = now + PROBE_MS;      /* this call finds out */
+            break;
+        } else if (pthread_cond_timedwait(&link_left, &link_lock, &until) == ETIMEDOUT) refused = "busy";
+        l = link_of(id);
+    }
+    if (l && !refused) l->calls++;
+    pthread_mutex_unlock(&link_lock);
+    return refused;
+}
+
+/* `down` = error code when the camera could not be reached, else NULL. */
+static void link_leave(const char *id, const char *down) {
+    pthread_mutex_lock(&link_lock);
+    struct link *l = link_of(id);
+    if (l) {
+        if (l->calls > 0) l->calls--;
+        l->down_until = down ? mono_ms() + DOWN_MS : 0;
+        l->code = down;
+    }
+    pthread_cond_broadcast(&link_left);
+    pthread_mutex_unlock(&link_lock);
+}
+
+static int http_request(const source *src, const char *method, const char *path,
+                        const char *body, const char *content_type,
+                        const char *username, const char *password, http_result *out) {
+    http_result_init(out);
+    out->code = CURLE_OK;
+    const char *id = src ? src->id : "";
+    char url[SOURCE_URL_MAX + 4096];
+    if (snprintf(url, sizeof url, "%s%s", src ? src->url : "", path) >= (int)sizeof url) {
+        out->code = CURLE_URL_MALFORMAT;
+        return 0;
+    }
+    CURL *curl = curl_take(id);
+    if (!curl) { out->code = CURLE_FAILED_INIT; return 0; }
+    int is_post = method && strcmp(method, "GET") != 0;
+    curl_common(curl, url, username, password);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     if (is_post) {
         curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body ? body : "");
@@ -366,6 +489,7 @@ static int http_request(const source *src, const char *method, const char *path,
 
     CURLcode rc = curl_easy_perform(curl);
     out->code = rc;
+    out->connected = was_connected(curl);
     if (rc == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out->status);
         char *ip = NULL;
@@ -373,8 +497,9 @@ static int http_request(const source *src, const char *method, const char *path,
             snprintf(out->local_ip, sizeof out->local_ip, "%s", ip);
         }
     }
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, NULL);
     curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
+    curl_give(curl, id, rc == CURLE_OK);
     if (out->too_large) out->code = CURLE_WRITE_ERROR;
     return out->code == CURLE_OK;
 }
@@ -444,44 +569,36 @@ static size_t transfers_next;
 
 static void transfer_done(const char *id, int ok) {
     if (!id[0]) return;
+    lock_data();
     strcpy(transfers[transfers_next].id, id);
     transfers[transfers_next].ok = ok;
     transfers_next = (transfers_next + 1) % TRANSFERS_MAX;
+    unlock_data();
 }
 
 static void handle_transfer_state(FCGX_Request *req, const char *id) {
     const char *state = "unknown";
+    lock_data();
     for (size_t i = 0; i < TRANSFERS_MAX; i++)
         if (!strcmp(transfers[i].id, id)) state = transfers[i].ok ? "ok" : "failed";
+    unlock_data();
     char json[48];
     snprintf(json, sizeof json, "{\"state\":\"%s\"}\n", state);
     reply(req, 200, json);
 }
 
 /* Returns NULL when the whole file went through, else an error code. */
-static const char *proxy_stream(FCGX_Request *req, const source *src, const char *path, const char *response_type) {
-    CURL *curl = curl_easy_init();
-    if (!curl) { reply_error(req, 502, "unreachable"); return "unreachable"; }
-    char url[SOURCE_URL_MAX + 2048];
+static const char *proxy_stream(FCGX_Request *req, const source *src, const char *path, const char *response_type,
+                                int *connected) {
+    char url[SOURCE_URL_MAX + 4096];
     snprintf(url, sizeof url, "%s%s", src->url, path);
-    char userpwd[SOURCE_USER_MAX + SOURCE_PASS_MAX + 4];
-    snprintf(userpwd, sizeof userpwd, "%s:%s", src->username, src->password);
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
-    curl_easy_setopt(curl, CURLOPT_HTTPAUTH, auth_methods(url));
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
-    curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);   /* send exactly the checked path */
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    CURL *curl = curl_take(src->id);
+    if (!curl) { reply_error(req, 502, "unreachable"); return "unreachable"; }
+    curl_common(curl, url, src->username, src->password);
     /* No total limit for a long export, but a dead connection must end. */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, STALL_BYTES);
     curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, STALL_SECONDS);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
-    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "Micro VMS Hub");
     curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
     stream_ctx ctx;
     memset(&ctx, 0, sizeof ctx);
@@ -493,7 +610,8 @@ static const char *proxy_stream(FCGX_Request *req, const source *src, const char
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_stream_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     CURLcode rc = curl_easy_perform(curl);
-    curl_easy_cleanup(curl);
+    *connected = was_connected(curl);
+    curl_give(curl, src->id, rc == CURLE_OK);
     if (!ctx.headers_sent) {
         /* No answer at all, or an answer that is not the file. */
         const char *code = ctx.status == 401 || ctx.status == 403 ? "auth"
@@ -758,11 +876,14 @@ static int random_id(char out[STORE_ID_LEN + 1]) {
 }
 
 static void handle_list(FCGX_Request *req) {
-    if (!markers_ready()) { reply_error(req, 500, "storage"); return; }
     sbuf b;
     sbuf_init(&b);
-    store_to_json(&markers, &b);
-    if (b.failed) reply_error(req, 500, "memory");
+    lock_data();
+    int ready = markers_ready();
+    if (ready) store_to_json(&markers, &b);
+    unlock_data();
+    if (!ready) reply_error(req, 500, "storage");
+    else if (b.failed) reply_error(req, 500, "memory");
     else reply(req, 200, b.data);
     sbuf_free(&b);
 }
@@ -772,6 +893,7 @@ static int field_int(const char *body, const char *key, int64_t *out) {
     return form_get(body, key, text, sizeof text) == 1 && parse_int64(text, out);
 }
 
+/* Runs under data_lock; its short answers stay in the FastCGI buffer. */
 static void handle_edit(FCGX_Request *req, const char *body) {
     if (!markers_ready()) { reply_error(req, 500, "storage"); return; }
     const char *user = FCGX_GetParam("REMOTE_USER", req->envp);
@@ -829,203 +951,259 @@ static void handle_edit(FCGX_Request *req, const char *body) {
 /* ------------------------------------------------------------ source handlers */
 
 static void handle_sources_list(FCGX_Request *req) {
-    if (!sources_ready()) { reply_error(req, 500, "storage"); return; }
     sbuf b;
     sbuf_init(&b);
-    sources_to_public_json(&cam_sources, cam_status, &b);
+    lock_data();
+    int ready = sources_ready();
+    if (ready) sources_to_public_json(&cam_sources, cam_status, &b);
+    unlock_data();
+    if (!ready) reply_error(req, 500, "storage");
+    else if (b.failed) reply_error(req, 500, "memory");
+    else reply(req, 200, b.data);
+    sbuf_free(&b);
+}
+
+/* A camera call works on its own copy: the list may change meanwhile. */
+static int source_copy(const char *id, source *out) {
+    lock_data();
+    const source *src = sources_find(&cam_sources, id);
+    if (src) *out = *src;
+    unlock_data();
+    return src != NULL;
+}
+
+/* data_lock held */
+static source_status *status_of_source(const char *id) {
+    const source *src = sources_find(&cam_sources, id);
+    return src ? &cam_status[src - cam_sources.items] : NULL;
+}
+
+/* Logs only a change; the caller logs what failed. */
+static void set_source_status(const char *id, int online, const char *error) {
+    char before[SOURCE_ERROR_MAX + 1] = "";
+    int was = online;
+    lock_data();
+    source_status *st = status_of_source(id);
+    if (st) {
+        was = st->online;
+        memcpy(before, st->last_error, sizeof before);
+        st->online = online;
+        snprintf(st->last_error, sizeof st->last_error, "%s", error ? error : "");
+    }
+    unlock_data();
+    if (st && was != online)
+        syslog(online ? LOG_INFO : LOG_WARNING, "source=%s is %s%s%s", id, online ? "online" : "offline",
+               online && !before[0] ? "" : ": ", online ? before : error ? error : "");
+}
+
+static int link_status(const char *code) {
+    return !strcmp(code, "busy") ? 503 : 504;
+}
+
+/* data_lock held */
+static void reply_source(FCGX_Request *req, const char *id) {
+    const source *src = sources_find(&cam_sources, id);
+    if (!src) { reply_error(req, 404, "not_found"); return; }
+    sbuf b;
+    sbuf_init(&b);
+    sbuf_add(&b, "{\"source\":");
+    source_to_public_json(src, status_of_source(id), &b);
+    sbuf_add(&b, "}\n");
     if (b.failed) reply_error(req, 500, "memory");
     else reply(req, 200, b.data);
     sbuf_free(&b);
 }
 
-static void set_source_status(size_t index, int online, const char *error) {
-    if (index >= SOURCES_MAX) return;
-    cam_status[index].online = online;
-    cam_status[index].last_error[0] = '\0';
-    if (error && *error) {
-        snprintf(cam_status[index].last_error, sizeof cam_status[index].last_error, "%s", error);
+/* data_lock held: adds the finished source and answers. */
+static void store_source(FCGX_Request *req, source *src) {
+    int used_slots[SOURCES_MAX] = {0};
+    for (size_t i = 0; i < cam_sources.count; i++) used_slots[cam_sources.items[i].slot] = 1;
+    src->slot = 0;
+    while (src->slot < SOURCES_MAX && used_slots[src->slot]) src->slot++;
+    int add = sources_add(&cam_sources, src);
+    if (add != STORE_OK) { reply_store_error(req, add); return; }
+    source_status *st = status_of_source(src->id);
+    st->online = 1;
+    st->last_error[0] = '\0';
+    /* A failed write reloads the list from the file, without the new source. */
+    if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+    reply_source(req, src->id);
+}
+
+static void create_source(FCGX_Request *req, const char *body) {
+    char name[SOURCE_NAME_MAX + 1], url[SOURCE_URL_MAX + 1], root_user[SOURCE_USER_MAX + 1], root_pass[SOURCE_PASS_MAX + 1];
+    if (form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)
+        || form_get(body, "url", url, sizeof url) != 1
+        || form_get(body, "root_user", root_user, sizeof root_user) != 1 || !source_user_valid(root_user)
+        || form_get(body, "root_password", root_pass, sizeof root_pass) != 1 || !source_password_valid(root_pass)) {
+        reply_error(req, 400, "invalid");
+        return;
     }
+    lock_data();
+    int full = cam_sources.count >= SOURCES_MAX;
+    unlock_data();
+    if (full) { reply_error(req, 400, "limit"); return; }
+    source src;
+    memset(&src, 0, sizeof src);
+    if (!random_source_id(src.id) || !random_password(src.password)) { reply_error(req, 500, "random"); return; }
+    strcpy(src.name, name);
+    if (!source_url_normalize(url, src.url, sizeof src.url)) { reply_error(req, 400, "url"); return; }
+    strcpy(src.username, "microvms");
+    src.channels = 1;
+    src.capabilities = SRC_CAP_LIVE | SRC_CAP_ARCHIVE | SRC_CAP_EXPORT | SRC_CAP_SNAPSHOT | SRC_CAP_RULE;
+    src.created_at = src.updated_at = now_ms();
+
+    char local_ip[64] = "";
+    char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
+    int http_status = 0;
+    syslog(LOG_INFO, "source create start id=%s url=%s root_user=%s", src.id, src.url, root_user);
+    const char *err = probe_version(&src, root_user, root_pass, model, sizeof model,
+                                    firmware, sizeof firmware, local_ip, sizeof local_ip, &http_status);
+    if (err) {
+        syslog(LOG_WARNING, "source create id=%s url=%s probe failed: %s (HTTP %d)", src.id, src.url, err, http_status);
+        reply_error(req, 502, err);
+        return;
+    }
+    if (!firmware_supported(firmware)) {
+        syslog(LOG_WARNING, "source create id=%s url=%s firmware rejected: %s", src.id, src.url, firmware);
+        reply_error(req, 400, "firmware");
+        return;
+    }
+    const char *cl = NULL;
+    if (!create_remote_account(&src, root_user, root_pass, src.password, &cl)) {
+        syslog(LOG_WARNING, "source create id=%s url=%s microvms account failed: %s", src.id, src.url, cl ? cl : "account");
+        reply_error(req, 502, cl ? cl : "account");
+        return;
+    }
+    syslog(LOG_INFO, "source create id=%s url=%s account microvms ready", src.id, src.url);
+    /* The microvms account must work and see channels/capabilities. */
+    int st = 0;
+    char *v = fetch_param_value(&src, "Properties.Image.NbrOfViews", &st);
+    if (!v && (st == 401 || st == 403)) { reply_error(req, 502, "account"); return; }
+    free(v);
+    probe_source_features(&src);
+    snprintf(src.model, sizeof src.model, "%s", model);
+    snprintf(src.firmware, sizeof src.firmware, "%s", firmware);
+    /* NTP is best effort: a failure keeps the source usable and is shown
+     * with its reason in the Hub menu instead of blocking the setup. */
+    if (!local_ip[0]) {
+        copy_error_text(src.ntp_error, sizeof src.ntp_error, "address");
+    } else if (!ntp_ok) {
+        copy_error_text(src.ntp_error, sizeof src.ntp_error, "bind");
+    } else if (!configure_remote_ntp(&src, local_ip, &cl)) {
+        copy_error_text(src.ntp_error, sizeof src.ntp_error, cl ? cl : "ntp");
+    } else {
+        src.ntp_configured = 1;
+    }
+    if (src.ntp_configured)
+        syslog(LOG_INFO, "source create id=%s ntp configured via hub %s", src.id, local_ip);
+    else
+        syslog(LOG_WARNING, "source create id=%s ntp not configured (%s, hub %s)", src.id,
+               src.ntp_error, local_ip[0] ? local_ip : "-");
+    measure_source_clock(&src);
+    syslog(LOG_INFO, "source create id=%s model=%s firmware=%s channels=%d caps=0x%x clockOffset=%dms",
+           src.id, src.model, src.firmware, src.channels, src.capabilities, src.clock_offset_ms);
+    lock_data();
+    store_source(req, &src);
+    unlock_data();
+}
+
+/* data_lock held */
+static void delete_source(FCGX_Request *req, const char *body) {
+    char id[SOURCE_ID_LEN + 1];
+    if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)) {
+        reply_error(req, 400, "invalid");
+        return;
+    }
+    source *src = sources_find(&cam_sources, id);
+    if (!src) { reply_error(req, 404, "not_found"); return; }
+    syslog(LOG_INFO, "source delete id=%s url=%s", id, src->url);
+    size_t index = (size_t)(src - cam_sources.items);
+    sources_remove(&cam_sources, id);
+    for (size_t i = index; i + 1 < SOURCES_MAX; i++) cam_status[i] = cam_status[i + 1];
+    memset(&cam_status[SOURCES_MAX - 1], 0, sizeof cam_status[0]);
+    cam_status[SOURCES_MAX - 1].online = -1;
+    if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+    char with_markers[4];
+    if (form_get(body, "markers", with_markers, sizeof with_markers) == 1 && !strcmp(with_markers, "1")) {
+        size_t removed = markers_ready() ? store_remove_source(&markers, id) : 0;
+        if (removed && persist() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+        syslog(LOG_INFO, "source delete id=%s: removed %zu markers", id, removed);
+    }
+    reply(req, 200, "{\"ok\":true}\n");
+}
+
+/* data_lock held */
+static void rename_source(FCGX_Request *req, const char *body) {
+    char id[SOURCE_ID_LEN + 1], name[SOURCE_NAME_MAX + 1];
+    if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)
+        || form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)) {
+        reply_error(req, 400, "invalid");
+        return;
+    }
+    source *src = sources_find(&cam_sources, id);
+    if (!src) { reply_error(req, 404, "not_found"); return; }
+    syslog(LOG_INFO, "source rename id=%s name=%s", id, name);
+    int r = sources_rename(&cam_sources, id, name, now_ms());
+    if (r != STORE_OK) { reply_store_error(req, r); return; }
+    if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+    reply_source(req, id);
+}
+
+static void test_source(FCGX_Request *req, const char *body) {
+    char id[SOURCE_ID_LEN + 1];
+    if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)) {
+        reply_error(req, 400, "invalid");
+        return;
+    }
+    source copy, *src = &copy;
+    if (!source_copy(id, src)) { reply_error(req, 404, "not_found"); return; }
+    char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
+    int st = 0;
+    const char *err = probe_version(src, src->username, src->password, model, sizeof model,
+                                    firmware, sizeof firmware, NULL, 0, &st);
+    set_source_status(id, err ? 0 : 1, err);
+    if (err) {
+        syslog(LOG_WARNING, "source test id=%s url=%s failed: %s", id, src->url, err);
+        reply_error(req, 502, err);
+        return;
+    }
+    syslog(LOG_INFO, "source test id=%s url=%s ok model=%s firmware=%s", id, src->url, model, firmware);
+    if (model[0]) snprintf(src->model, sizeof src->model, "%s", model);
+    if (firmware[0]) snprintf(src->firmware, sizeof src->firmware, "%s", firmware);
+    measure_source_clock(src);
+    lock_data();
+    source *now = sources_find(&cam_sources, id);
+    if (!now) reply_error(req, 404, "not_found");           /* removed meanwhile */
+    else {
+        memcpy(now->model, src->model, sizeof now->model);
+        memcpy(now->firmware, src->firmware, sizeof now->firmware);
+        now->clock_offset_ms = src->clock_offset_ms;
+        if (persist_sources() != STORE_OK) reply_error(req, 500, "storage");
+        else reply_source(req, id);
+    }
+    unlock_data();
 }
 
 static void handle_sources_edit(FCGX_Request *req, const char *body) {
     char op[16];
     if (form_get(body, "op", op, sizeof op) != 1) { reply_error(req, 400, "op"); return; }
-    if (!sources_ready()) { reply_error(req, 500, "storage"); return; }
-    if (!strcmp(op, "create")) {
-        char name[SOURCE_NAME_MAX + 1], url[SOURCE_URL_MAX + 1], root_user[SOURCE_USER_MAX + 1], root_pass[SOURCE_PASS_MAX + 1];
-        if (form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)
-            || form_get(body, "url", url, sizeof url) != 1
-            || form_get(body, "root_user", root_user, sizeof root_user) != 1 || !source_user_valid(root_user)
-            || form_get(body, "root_password", root_pass, sizeof root_pass) != 1 || !source_password_valid(root_pass)) {
-            reply_error(req, 400, "invalid");
-            return;
-        }
-        if (cam_sources.count >= SOURCES_MAX) { reply_error(req, 400, "limit"); return; }
-        source src;
-        memset(&src, 0, sizeof src);
-        if (!random_source_id(src.id) || !random_password(src.password)) { reply_error(req, 500, "random"); return; }
-        strcpy(src.name, name);
-        if (!source_url_normalize(url, src.url, sizeof src.url)) { reply_error(req, 400, "url"); return; }
-        strcpy(src.username, "microvms");
-        int used_slots[SOURCES_MAX] = {0};
-        for (size_t i = 0; i < cam_sources.count; i++) used_slots[cam_sources.items[i].slot] = 1;
-        src.slot = 0;
-        while (src.slot < SOURCES_MAX && used_slots[src.slot]) src.slot++;
-        src.channels = 1;
-        src.capabilities = SRC_CAP_LIVE | SRC_CAP_ARCHIVE | SRC_CAP_EXPORT | SRC_CAP_SNAPSHOT | SRC_CAP_RULE;
-        src.created_at = src.updated_at = now_ms();
-
-        char local_ip[64] = "";
-        char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
-        int http_status = 0;
-        syslog(LOG_INFO, "source create start id=%s url=%s root_user=%s", src.id, src.url, root_user);
-        const char *err = probe_version(&src, root_user, root_pass, model, sizeof model,
-                                        firmware, sizeof firmware, local_ip, sizeof local_ip, &http_status);
-        if (err) {
-            syslog(LOG_WARNING, "source create id=%s url=%s probe failed: %s (HTTP %d)", src.id, src.url, err, http_status);
-            reply_error(req, 502, err);
-            return;
-        }
-        if (!firmware_supported(firmware)) {
-            syslog(LOG_WARNING, "source create id=%s url=%s firmware rejected: %s", src.id, src.url, firmware);
-            reply_error(req, 400, "firmware");
-            return;
-        }
-        const char *cl = NULL;
-        if (!create_remote_account(&src, root_user, root_pass, src.password, &cl)) {
-            syslog(LOG_WARNING, "source create id=%s url=%s microvms account failed: %s", src.id, src.url, cl ? cl : "account");
-            reply_error(req, 502, cl ? cl : "account");
-            return;
-        }
-        syslog(LOG_INFO, "source create id=%s url=%s account microvms ready", src.id, src.url);
-        /* The microvms account must work and see channels/capabilities. */
-        int st = 0;
-        char *v = fetch_param_value(&src, "Properties.Image.NbrOfViews", &st);
-        if (!v && (st == 401 || st == 403)) { reply_error(req, 502, "account"); return; }
-        free(v);
-        probe_source_features(&src);
-        snprintf(src.model, sizeof src.model, "%s", model);
-        snprintf(src.firmware, sizeof src.firmware, "%s", firmware);
-        /* NTP is best effort: a failure keeps the source usable and is shown
-         * with its reason in the Hub menu instead of blocking the setup. */
-        if (!local_ip[0]) {
-            copy_error_text(src.ntp_error, sizeof src.ntp_error, "address");
-        } else if (!ntp_ok) {
-            copy_error_text(src.ntp_error, sizeof src.ntp_error, "bind");
-        } else if (!configure_remote_ntp(&src, local_ip, &cl)) {
-            copy_error_text(src.ntp_error, sizeof src.ntp_error, cl ? cl : "ntp");
-        } else {
-            src.ntp_configured = 1;
-        }
-        if (src.ntp_configured)
-            syslog(LOG_INFO, "source create id=%s ntp configured via hub %s", src.id, local_ip);
-        else
-            syslog(LOG_WARNING, "source create id=%s ntp not configured (%s, hub %s)", src.id,
-                   src.ntp_error, local_ip[0] ? local_ip : "-");
-        measure_source_clock(&src);
-        syslog(LOG_INFO, "source create id=%s model=%s firmware=%s channels=%d caps=0x%x clockOffset=%dms",
-               src.id, src.model, src.firmware, src.channels, src.capabilities, src.clock_offset_ms);
-        int add = sources_add(&cam_sources, &src);
-        if (add != STORE_OK) { reply_store_error(req, add); return; }
-        set_source_status(cam_sources.count - 1, 1, "");
-        if (persist_sources() != STORE_OK) {
-            sources_remove(&cam_sources, src.id);
-            reset_statuses();
-            reply_error(req, 500, "storage");
-            return;
-        }
-        source saved = *sources_find(&cam_sources, src.id);
-        sbuf b;
-        sbuf_init(&b);
-        sbuf_add(&b, "{\"source\":");
-        source_to_public_json(&saved, &cam_status[cam_sources.count - 1], &b);
-        sbuf_add(&b, "}\n");
-        reply(req, 200, b.data);
-        sbuf_free(&b);
-        return;
-    }
-    if (!strcmp(op, "delete")) {
-        char id[SOURCE_ID_LEN + 1];
-        if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)) {
-            reply_error(req, 400, "invalid");
-            return;
-        }
-        source *src = sources_find(&cam_sources, id);
-        if (!src) { reply_error(req, 404, "not_found"); return; }
-        syslog(LOG_INFO, "source delete id=%s url=%s", id, src->url);
-        size_t index = (size_t)(src - cam_sources.items);
-        sources_remove(&cam_sources, id);
-        for (size_t i = index; i + 1 < SOURCES_MAX; i++) cam_status[i] = cam_status[i + 1];
-        memset(&cam_status[SOURCES_MAX - 1], 0, sizeof cam_status[0]);
-        cam_status[SOURCES_MAX - 1].online = -1;
-        if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
-        char with_markers[4];
-        if (form_get(body, "markers", with_markers, sizeof with_markers) == 1 && !strcmp(with_markers, "1")) {
-            size_t removed = markers_ready() ? store_remove_source(&markers, id) : 0;
-            if (removed && persist() != STORE_OK) { reply_error(req, 500, "storage"); return; }
-            syslog(LOG_INFO, "source delete id=%s: removed %zu markers", id, removed);
-        }
-        reply(req, 200, "{\"ok\":true}\n");
-        return;
-    }
-    if (!strcmp(op, "rename")) {
-        char id[SOURCE_ID_LEN + 1], name[SOURCE_NAME_MAX + 1];
-        if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)
-            || form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)) {
-            reply_error(req, 400, "invalid");
-            return;
-        }
-        source *src = sources_find(&cam_sources, id);
-        if (!src) { reply_error(req, 404, "not_found"); return; }
-        syslog(LOG_INFO, "source rename id=%s name=%s", id, name);
-        size_t index = (size_t)(src - cam_sources.items);
-        int r = sources_rename(&cam_sources, id, name, now_ms());
-        if (r != STORE_OK) { reply_store_error(req, r); return; }
-        if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
-        sbuf b;
-        sbuf_init(&b);
-        sbuf_add(&b, "{\"source\":");
-        source_to_public_json(src, &cam_status[index], &b);
-        sbuf_add(&b, "}\n");
-        reply(req, 200, b.data);
-        sbuf_free(&b);
-        return;
-    }
-    if (!strcmp(op, "test")) {
-        char id[SOURCE_ID_LEN + 1];
-        if (form_get(body, "id", id, sizeof id) != 1 || !source_id_valid(id)) {
-            reply_error(req, 400, "invalid");
-            return;
-        }
-        source *src = sources_find(&cam_sources, id);
-        if (!src) { reply_error(req, 404, "not_found"); return; }
-        char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
-        int st = 0;
-        const char *err = probe_version(src, src->username, src->password, model, sizeof model,
-                                        firmware, sizeof firmware, NULL, 0, &st);
-        size_t index = (size_t)(src - cam_sources.items);
-        set_source_status(index, err ? 0 : 1, err);
-        if (err) {
-            syslog(LOG_WARNING, "source test id=%s url=%s failed: %s", id, src->url, err);
-            reply_error(req, 502, err);
-            return;
-        }
-        syslog(LOG_INFO, "source test id=%s url=%s ok model=%s firmware=%s", id, src->url, model, firmware);
-        if (model[0]) snprintf(src->model, sizeof src->model, "%s", model);
-        if (firmware[0]) snprintf(src->firmware, sizeof src->firmware, "%s", firmware);
-        measure_source_clock(src);
-        if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
-        sbuf b;
-        sbuf_init(&b);
-        sbuf_add(&b, "{\"source\":");
-        source_to_public_json(src, &cam_status[index], &b);
-        sbuf_add(&b, "}\n");
-        reply(req, 200, b.data);
-        sbuf_free(&b);
-        return;
-    }
-    reply_error(req, 400, "op");
+    lock_data();
+    int ready = sources_ready();
+    if (ready && !strcmp(op, "delete")) delete_source(req, body);
+    else if (ready && !strcmp(op, "rename")) rename_source(req, body);
+    unlock_data();
+    if (!ready) reply_error(req, 500, "storage");
+    else if (!strcmp(op, "create") || !strcmp(op, "test")) {
+        /* Setting up a camera takes many calls; two at once could collide. */
+        if (pthread_mutex_trylock(&provision_lock)) { reply_error(req, 503, "busy"); return; }
+        if (op[0] == 'c') create_source(req, body);
+        else test_source(req, body);
+        pthread_mutex_unlock(&provision_lock);
+    } else if (strcmp(op, "delete") && strcmp(op, "rename")) reply_error(req, 400, "op");
 }
+
+static atomic_int exports_running;
 
 /* ------------------------------------------------------------ VAPIX proxy */
 
@@ -1044,57 +1222,67 @@ static void handle_vapix(FCGX_Request *req) {
         reply_error(req, 400, "invalid");
         return;
     }
-    source *src = sources_find(&cam_sources, source_id);
-    if (!src) { reply_error(req, 404, "not_found"); return; }
-    static char body[BODY_MAX];
-    if (!strcmp(method, "POST")) {
-        if (read_body(req, body, sizeof body) < 0) { reply_error(req, 413, "body"); return; }
-    } else body[0] = '\0';
-    size_t index = (size_t)(src - cam_sources.items);
+    source src;
+    if (!source_copy(source_id, &src)) { reply_error(req, 404, "not_found"); return; }
+    request_body[0] = '\0';
+    if (!strcmp(method, "POST") && read_body(req, request_body, sizeof request_body) < 0) {
+        reply_error(req, 413, "body");
+        return;
+    }
     const char *groups = FCGX_GetParam("USER_GROUPS", req->envp);
     proxy_rule rule;
     const char *err = NULL;
     if (!proxy_check(method, url, groups, &rule, &err)) { reply_error(req, 403, err); return; }
 
     int path_len = (int)strcspn(url, "?");
+    int is_export = !strncmp(url, "/axis-cgi/record/export/", 24);
+    if (is_export && atomic_fetch_add(&exports_running, 1) >= EXPORTS_MAX) {
+        exports_running--;
+        reply_error(req, 503, "busy");
+        return;
+    }
+    const char *refused = link_enter(source_id, !strncmp(url, "/axis-cgi/com/ptz.cgi", 21));
+    if (refused) {
+        if (is_export) exports_running--;
+        reply_error(req, link_status(refused), refused);
+        return;
+    }
     int64_t t0 = mono_ms();
     if (rule.stream) {
-        syslog(LOG_INFO, "vapix stream source=%s method=%s path=%.*s", source_id, method, path_len, url);
-        const char *failed = proxy_stream(req, src, url, rule.response_type);
+        int connected = 0;
+        const char *failed = proxy_stream(req, &src, url, rule.response_type, &connected);
+        link_leave(source_id, connected ? NULL : failed);
+        if (is_export) exports_running--;
         transfer_done(transfer, !failed);
         /* A camera that answered is online, whatever became of the file. */
-        if (failed && strcmp(failed, "upstream")) set_source_status(index, 0, failed);
-        else set_source_status(index, 1, "");
+        if (failed && strcmp(failed, "upstream")) set_source_status(source_id, 0, failed);
+        else set_source_status(source_id, 1, "");
         syslog(failed ? LOG_WARNING : LOG_INFO, "vapix stream source=%s path=%.*s %s after %lld ms", source_id,
                path_len, url, failed ? failed : "finished", (long long)(mono_ms() - t0));
         return;
     }
     http_result r;
-    int ok = http_request(src, method, url, rule.body ? rule.body : body, rule.body_type, src->username, src->password, &r);
+    int ok = http_request(&src, method, url, rule.body ? rule.body : request_body, rule.body_type,
+                          src.username, src.password, &r);
+    link_leave(source_id, ok || r.connected ? NULL : curl_error_code(r.code));
+    long long took = (long long)(mono_ms() - t0);
     if (!ok) {
         const char *code = curl_error_code(r.code);
         syslog(LOG_WARNING, "vapix source=%s method=%s path=%.*s failed: %s (curl %d, %lld ms)",
-               source_id, method, path_len, url, code, (int)r.code, (long long)(mono_ms() - t0));
-        set_source_status(index, 0, code);
+               source_id, method, path_len, url, code, (int)r.code, took);
+        set_source_status(source_id, 0, code);
         http_result_free(&r);
         reply_error(req, upstream_status(code), code);
         return;
     }
-    syslog(LOG_INFO, "vapix source=%s method=%s path=%.*s upstream=%ld (%lld ms)",
-           source_id, method, path_len, url, r.status, (long long)(mono_ms() - t0));
-    set_source_status(index, r.status == 401 || r.status == 403 ? 0 : 1,
-                      r.status == 401 || r.status == 403 ? "auth" : "");
-    if (r.status == 401 || r.status == 403) {
-        http_result_free(&r);
-        reply_error(req, 502, "auth");
-        return;
-    }
-    if (r.status < 200 || r.status >= 300) {
-        http_result_free(&r);
-        reply_error(req, 502, "http");
-        return;
-    }
-    reply_text(req, 200, rule.response_type, r.body.data ? r.body.data : "");
+    int good = r.status >= 200 && r.status < 300, denied = r.status == 401 || r.status == 403;
+    /* The page polls: only what is unusual goes to the log. */
+    if (!good || took > SLOW_MS)
+        syslog(good ? LOG_INFO : LOG_WARNING, "vapix source=%s method=%s path=%.*s upstream=%ld (%lld ms)",
+               source_id, method, path_len, url, r.status, took);
+    set_source_status(source_id, !denied, denied ? "auth" : "");
+    if (good) reply_text(req, 200, rule.response_type, r.body.data ? r.body.data : "");
+    else reply_error(req, 502, denied ? "auth" : "http");
     http_result_free(&r);
 }
 
@@ -1121,28 +1309,30 @@ static void handle_stream_token(FCGX_Request *req) {
     }
     memcpy(source_id, source_raw, SOURCE_ID_LEN);
     source_id[SOURCE_ID_LEN] = '\0';
-    source *src = sources_find(&cam_sources, source_id);
-    if (!src) {
+    source src;
+    if (!source_copy(source_id, &src)) {
         syslog(LOG_WARNING, "stream-token unknown source %s", source_id);
         reply_error(req, 404, "not_found");
         return;
     }
-    size_t index = (size_t)(src - cam_sources.items);
+    const char *refused = link_enter(source_id, 0);
+    if (refused) { reply_error(req, link_status(refused), refused); return; }
     char path[96];
     snprintf(path, sizeof path, "/axis-cgi/rtspwssession.cgi?%lld", (long long)now_ms());
     http_result r;
     int64_t t0 = mono_ms();
-    int ok = http_request(src, "GET", path, NULL, NULL, src->username, src->password, &r);
+    int ok = http_request(&src, "GET", path, NULL, NULL, src.username, src.password, &r);
+    link_leave(source_id, ok || r.connected ? NULL : curl_error_code(r.code));
     if (!ok || r.status != 200 || !r.body.data || !r.body.data[0]) {
         const char *code = ok ? (r.status == 401 || r.status == 403 ? "auth" : "upstream") : curl_error_code(r.code);
         syslog(LOG_WARNING, "stream-token source=%s url=%s failed: %s (HTTP %ld, curl %d, %lld ms)",
-               source_id, src->url, code, ok ? r.status : 0L, ok ? 0 : (int)r.code, (long long)(mono_ms() - t0));
-        set_source_status(index, 0, code);
+               source_id, src.url, code, ok ? r.status : 0L, ok ? 0 : (int)r.code, (long long)(mono_ms() - t0));
+        set_source_status(source_id, 0, code);
         http_result_free(&r);
         reply_error(req, upstream_status(code), code);
         return;
     }
-    set_source_status(index, 1, "");
+    set_source_status(source_id, 1, "");
     int token_numeric = 1;
     for (size_t i = 0; i < r.body.len; i++) {
         unsigned char c = (unsigned char)r.body.data[i];
@@ -1150,7 +1340,7 @@ static void handle_stream_token(FCGX_Request *req) {
             && !(c >= 'A' && c <= 'Z') && c != '-' && c != '_') token_numeric = 0;
     }
     syslog(LOG_INFO, "stream-token source=%s url=%s ok (HTTP %ld, %zu bytes, shape=%s, %lld ms)",
-           source_id, src->url, r.status, r.body.len, token_numeric ? "alnum" : "unexpected",
+           source_id, src.url, r.status, r.body.len, token_numeric ? "alnum" : "unexpected",
            (long long)(mono_ms() - t0));
     char token[256];
     size_t o = 0;
@@ -1172,9 +1362,12 @@ static int url_host_is(const char *url, const char *ip) {
 }
 
 static int source_configured(const char *ip) {
+    int found = 0;
+    lock_data();
     for (size_t i = 0; i < cam_sources.count; i++)
-        if (url_host_is(cam_sources.items[i].url, ip)) return 1;
-    return 0;
+        if (url_host_is(cam_sources.items[i].url, ip)) found = 1;
+    unlock_data();
+    return found;
 }
 
 static void handle_discover(FCGX_Request *req) {
@@ -1330,9 +1523,10 @@ static void handle(FCGX_Request *req) {
     if (ends_with(script, "/bookmarks-edit.cgi")) {
         if (strcmp(method, "POST")) { reply_error(req, 405, "method"); return; }
         if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }
-        static char body[BODY_MAX];
-        if (read_body(req, body, sizeof body) < 0) { reply_error(req, 413, "body"); return; }
-        handle_edit(req, body);
+        if (read_body(req, request_body, sizeof request_body) < 0) { reply_error(req, 413, "body"); return; }
+        lock_data();
+        handle_edit(req, request_body);
+        unlock_data();
         return;
     }
     if (ends_with(script, "/sources.cgi")) {
@@ -1343,22 +1537,22 @@ static void handle(FCGX_Request *req) {
     if (ends_with(script, "/client-log.cgi")) {
         if (strcmp(method, "POST")) { reply_error(req, 405, "method"); return; }
         if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }
-        static char body[BODY_MAX];
-        if (read_body(req, body, sizeof body) < 0) { reply_error(req, 413, "body"); return; }
-        handle_client_log(req, body);
+        if (read_body(req, request_body, sizeof request_body) < 0) { reply_error(req, 413, "body"); return; }
+        handle_client_log(req, request_body);
         return;
     }
     if (ends_with(script, "/discover.cgi")) {
         if (strcmp(method, "GET")) { reply_error(req, 405, "method"); return; }
+        if (pthread_mutex_trylock(&discover_lock)) { reply_error(req, 503, "busy"); return; }
         handle_discover(req);
+        pthread_mutex_unlock(&discover_lock);
         return;
     }
     if (ends_with(script, "/sources-edit.cgi")) {
         if (strcmp(method, "POST")) { reply_error(req, 405, "method"); return; }
         if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }
-        static char body[BODY_MAX];
-        if (read_body(req, body, sizeof body) < 0) { reply_error(req, 413, "body"); return; }
-        handle_sources_edit(req, body);
+        if (read_body(req, request_body, sizeof request_body) < 0) { reply_error(req, 413, "body"); return; }
+        handle_sources_edit(req, request_body);
         return;
     }
     if (ends_with(script, "/vapix.cgi")) {
@@ -1377,14 +1571,40 @@ static void handle(FCGX_Request *req) {
 
 /* ------------------------------------------------------------ main */
 
+static atomic_int busy_workers;
+static pthread_mutex_t accept_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void *worker(void *arg) {
+    FCGX_Request req;
+    FCGX_InitRequest(&req, *(int *)arg, 0);
+    while (!stopping) {
+        pthread_mutex_lock(&accept_lock);
+        int r = stopping ? -1 : FCGX_Accept_r(&req);
+        pthread_mutex_unlock(&accept_lock);
+        if (r != 0) break;
+        busy_workers++;
+        handle(&req);
+        FCGX_Finish_r(&req);
+        busy_workers--;
+    }
+    if (!stopping) {
+        /* Without a socket the app is useless; the framework starts it again. */
+        syslog(LOG_ERR, "FastCGI accept failed, exiting");
+        _exit(1);
+    }
+    return NULL;
+}
+
 int main(void) {
     openlog("microvms", LOG_PID, LOG_USER);
     signal(SIGPIPE, SIG_IGN);
-    struct sigaction term;
-    memset(&term, 0, sizeof term);
-    term.sa_handler = on_term;
-    sigaction(SIGTERM, &term, NULL);
-    sigaction(SIGINT, &term, NULL);
+    /* Blocked in every thread; the main thread waits for them below. */
+    sigset_t end;
+    sigemptyset(&end);
+    sigaddset(&end, SIGTERM);
+    sigaddset(&end, SIGINT);
+    pthread_sigmask(SIG_BLOCK, &end, NULL);
+    mallopt(M_ARENA_MAX, 2);        /* one heap per thread would waste the camera's RAM */
     syslog(LOG_INFO, "Micro VMS started, UI at /local/microvms/index.html");
     curl_global_init(CURL_GLOBAL_DEFAULT);
 
@@ -1417,23 +1637,34 @@ int main(void) {
     const char *socket_path = getenv("FCGI_SOCKET_NAME");
     if (!socket_path) {
         syslog(LOG_ERR, "FCGI_SOCKET_NAME not set, markers unavailable");
-        for (;;) pause();
+        int sig;
+        sigwait(&end, &sig);
+        return 0;
     }
     if (FCGX_Init() != 0) { syslog(LOG_ERR, "FCGX_Init failed"); return 1; }
-    int fd = FCGX_OpenSocket(socket_path, 16);
+    static int fd;
+    fd = FCGX_OpenSocket(socket_path, 64);
     if (fd < 0) { syslog(LOG_ERR, "cannot open %s", socket_path); return 1; }
     chmod(socket_path, 0777);
 
-    FCGX_Request req;
-    FCGX_InitRequest(&req, fd, 0);
-    while (!stopping && FCGX_Accept_r(&req) == 0) {
-        handle(&req);
-        FCGX_Finish_r(&req);
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, WORKER_STACK);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    int started = 0;
+    for (int i = 0; i < WORKERS; i++) {
+        pthread_t thread;
+        if (pthread_create(&thread, &attr, worker, &fd) == 0) started++;
     }
-    if (stopping) {
-        syslog(LOG_INFO, "Micro VMS stopped");
-        return 0;
-    }
-    syslog(LOG_ERR, "FastCGI accept failed, exiting");
-    return 1;
+    if (!started) { syslog(LOG_ERR, "cannot start any worker"); return 1; }
+
+    int sig;
+    sigwait(&end, &sig);
+    /* Running camera calls end by themselves (curl_progress); nothing else takes long. */
+    stopping = 1;
+    FCGX_ShutdownPending();
+    for (int i = 0; i < 30 && busy_workers; i++) usleep(100 * 1000);
+    lock_data();                    /* never in the middle of a store being written */
+    syslog(LOG_INFO, "Micro VMS stopped");
+    _exit(0);
 }

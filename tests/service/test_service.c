@@ -96,6 +96,84 @@ static void test_transfers(void) {
     EXPECT("vapix.cgi", "GET", "transfer=00000000000000ae", "viewer", NULL, 1, 200, "\"failed\"");
 }
 
+/* ---- side by side (ADR 0044) */
+
+typedef struct { const char *query; int status; int64_t took; pthread_t thread; } job;
+
+static void *run_job(void *arg) {
+    job *j = arg;
+    int64_t t0 = mono_ms();
+    char *a = call("vapix.cgi", "GET", j->query, "viewer", NULL, 1);
+    j->status = status_of(a);
+    j->took = mono_ms() - t0;
+    free(a);
+    return NULL;
+}
+
+static void start_jobs(job *jobs, size_t n, const char *query) {
+    for (size_t i = 0; i < n; i++) {
+        jobs[i].query = query;
+        CHECK(pthread_create(&jobs[i].thread, NULL, run_job, &jobs[i]) == 0);
+    }
+}
+
+static void test_side_by_side(void) {
+    job slow[SOURCE_CALLS_MAX + 2];
+    int64_t t0 = mono_ms();
+    start_jobs(slow, SOURCE_CALLS_MAX + 2, LIST("slow"));     /* 1 s each */
+    usleep(300 * 1000);
+    int64_t t1 = mono_ms();
+    EXPECT("bookmarks.cgi", "GET", "", "viewer", NULL, 0, 200, NULL);
+    EXPECT("sources.cgi", "GET", "", "viewer", NULL, 0, 200, ID);
+    CHECK(mono_ms() - t1 < 300);
+    for (size_t i = 0; i < SOURCE_CALLS_MAX + 2; i++) {
+        pthread_join(slow[i].thread, NULL);
+        CHECK(slow[i].status == 200);
+    }
+    CHECK(mono_ms() - t0 < 3500);
+
+    job exports[EXPORTS_MAX];
+    start_jobs(exports, EXPORTS_MAX, EXPORT("stall"));
+    usleep(300 * 1000);
+    EXPECT("vapix.cgi", "GET", EXPORT("good"), "viewer", NULL, 1, 503, "busy");
+    EXPECT("vapix.cgi", "GET", LIST("a"), "viewer", NULL, 1, 200, NULL);
+    for (size_t i = 0; i < EXPORTS_MAX; i++) pthread_join(exports[i].thread, NULL);
+    EXPECT("vapix.cgi", "GET", EXPORT("good"), "viewer", NULL, 1, 200, NULL);
+}
+
+static void test_connection_reuse(void) {
+    char *a = call("vapix.cgi", "GET", LIST("connections"), "viewer", NULL, 1);
+    char *b = call("vapix.cgi", "GET", LIST("connections"), "viewer", NULL, 1);
+    CHECK(status_of(a) == 200 && !strcmp(a, b));
+    free(a);
+    free(b);
+}
+
+/* A camera that is switched off costs one attempt, not one per call. */
+static void test_unreachable(void) {
+#define OFF "s_00000000000000ff"
+    source s;
+    memset(&s, 0, sizeof s);
+    strcpy(s.id, OFF);
+    strcpy(s.name, "Aus");
+    strcpy(s.url, "http://127.0.0.1:1");
+    strcpy(s.username, "microvms");
+    strcpy(s.password, "example");
+    s.slot = 1;
+    s.channels = 1;
+    CHECK(sources_add(&cam_sources, &s) == STORE_OK);
+    const char *query = "source=" OFF "&url=%2Faxis-cgi%2Frecord%2Flist.cgi%3Frecordingid%3Da";
+    EXPECT("vapix.cgi", "GET", query, "viewer", NULL, 1, 504, "unreachable");
+    CHECK(link_enter(OFF, 0) != NULL);
+    EXPECT("vapix.cgi", "GET", query, "viewer", NULL, 1, 504, "unreachable");
+    CHECK(link_enter(OFF, 1) == NULL);          /* PTZ always tries */
+    link_leave(OFF, NULL);
+    CHECK(link_enter(OFF, 0) == NULL);          /* reached again */
+    link_leave(OFF, NULL);
+    EXPECT("sources.cgi", "GET", "", "viewer", NULL, 0, 200, "\"online\":false");
+    EXPECT("sources-edit.cgi", "POST", "", "admin", "op=delete&id=" OFF, 1, 200, "\"ok\"");
+}
+
 /* A store that exists but cannot be read must never be replaced by an empty one. */
 static void test_unreadable_store(void) {
     CHECK(persist() == STORE_OK);
@@ -145,6 +223,9 @@ int main(int argc, char **argv) {
     add_source();
     test_proxy();
     test_transfers();
+    test_connection_reuse();
+    test_side_by_side();
+    test_unreachable();
     test_unreadable_store();
     test_delete_with_markers();
 

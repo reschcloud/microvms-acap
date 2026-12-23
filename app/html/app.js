@@ -570,6 +570,7 @@
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
       await res.body?.cancel?.();
+      if (res.status === 503 && source !== 'local') throw new Error(t('sources.error.busy'));
       throw new Error(failMessage ? failMessage(res.status) : `HTTP ${res.status}`);
     }
     const chunks = [];
@@ -4750,7 +4751,7 @@
 
   const SOURCE_ERRORS = new Set([
     'invalid', 'limit', 'url', 'auth', 'tls', 'unreachable', 'timeout',
-    'firmware', 'account', 'ntp', 'http', 'storage', 'failed',
+    'firmware', 'account', 'ntp', 'http', 'storage', 'busy', 'duplicate', 'failed',
   ]);
   function sourceErrorText(err) {
     const code = err?.error || err?.message || 'failed';

@@ -71,7 +71,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
   in `localdata/bookmarks.json`, the source/secret store in
   `localdata/sources.json`, an SNTP server on UDP 123 for external cameras, stream
   diagnostics in syslog (ADR 0041), and
-  supervision of `microvms-stats`. `store.c`, `sources.c`, `ntp.c`, `discover.c` and
+  supervision of `microvms-stats`. Requests run on worker threads (ADR 0044): shared
+  data only under `data_lock`, never hold it during a camera call. `store.c`, `sources.c`, `ntp.c`, `discover.c` and
   `proxy.c` are plain libc/POSIX and host-tested; keep curl and FastCGI platform code in `main.c`.
   Discovery (ADR 0039) uses SSDP M-SEARCH plus raw mDNS (`_axis-video._tcp`,
   `_vapix-http._tcp`) and enriches found cameras via rootdesc/basicdeviceinfo; NTP setup

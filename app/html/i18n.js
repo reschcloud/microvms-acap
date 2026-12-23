@@ -185,6 +185,8 @@
       'sources.error.http': 'Die Kamera hat unerwartet geantwortet.',
       'sources.error.storage': 'Einstellungen konnten nicht gespeichert werden.',
       'sources.error.failed': 'Fehlgeschlagen: {msg}',
+      'sources.error.busy': 'Der Hub ist gerade beschäftigt. Bitte gleich noch einmal versuchen.',
+      'sources.error.duplicate': 'Diese Kamera ist bereits eingerichtet.',
 
       'settings.device': 'Gerät',
       'device.model': 'Modell',
@@ -578,6 +580,8 @@
       'sources.error.http': 'The camera answered unexpectedly.',
       'sources.error.storage': 'Settings could not be saved.',
       'sources.error.failed': 'Failed: {msg}',
+      'sources.error.busy': 'The hub is busy right now. Please try again in a moment.',
+      'sources.error.duplicate': 'This camera is already set up.',
 
       'settings.device': 'Device',
       'device.model': 'Model',
