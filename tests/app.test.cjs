@@ -18,7 +18,7 @@ const source = readFileSync(require.resolve('../app/html/app.js'), 'utf8').repla
     autoLayoutSize, rankedProfiles, effectiveProfile, applyLayout, setActiveTile,
     formatBitrate, totalBitrate, updateBandwidth, updatePing, setPingWarning, resolveShortcut, setTheater, footageAt, loadAudioSupport, followPlayhead,
     flow, flowStep, flowTarget, averageRate, sampleRate, remainingRate, downloadRate, recordDownload,
-    compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn, superviseStreams, retryDelay, retryWaiting };
+    compareVersions, renderUpdate, checkForUpdate, access, detectAccess, login, loggedIn, superviseStreams, retryDelay, retryWaiting, sourceFetch };
 })();`);
 
 function xml(name, attrs = {}, children = []) {
@@ -3067,6 +3067,59 @@ test('removing a source never leaves its picture under another name', async () =
   assert.equal(one.channel, 11001);
   assert.notEqual(one.pipeline, before);
   assert.match(one.pipeline.opts.ws.uri, /192\.0\.2\.9\//);
+});
+
+test('a source that does not answer delays neither the live view nor the timeline of the others', async () => {
+  const hang = new Promise(() => {});
+  const app = await browser({ route: hubRoute(() => [hubSource(1)], (url) => {
+    if (url.pathname.endsWith('/vapix.cgi')) return hang;
+    if (url.pathname.endsWith('/record/list.cgi')) return recordings(1, recording('a'));
+  }) });
+  for (let i = 0; i < 6; i++) await tick();
+  assert.ok(app.state.tiles[0].pipeline, 'the local tile streams');
+  assert.ok(app.state.tiles[1].pipeline, 'the external tile tries, too');
+  assert.equal(app.state.recordingsByChannel.get(1)?.recs.length, 1);
+});
+
+test('polling leaves an unreachable source alone and keeps its last recordings', async () => {
+  let down = false;
+  const app = await browser({ route: hubRoute(() => [hubSource(1)], (url) => {
+    if (!url.pathname.endsWith('/vapix.cgi')) return undefined;
+    if (down) return bad(504);
+    if (url.searchParams.get('url').includes('/record/list.cgi?starttime')) return recordings(1, recording('ext'));
+    if (url.searchParams.get('url').includes('listentity=source')) return bad(400);
+  }) });
+  for (let i = 0; i < 8; i++) await tick();
+  const proxied = () => app.requests.filter((u) => u.pathname.endsWith('/vapix.cgi')).length;
+  const poll = app.intervals.find((x) => x.ms === 30000).fn;
+  app.setView(Date.now() - 3600000, Date.now() + 3600000, { fetch: false });
+  app.requests.length = 0;
+  poll();
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(proxied(), 1, 'one call per camera and poll');
+  down = true;
+  poll();
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(app.state.recordingsByChannel.get(10001).recs[0].id, 'ext');
+  assert.equal(app.state.recordingsByChannel.get(10001).complete, false);
+  assert.match(app.element('timelineStatus').textContent, /tl\.sourceFailed.*Kamera 1/);
+  app.requests.length = 0;
+  poll();
+  for (let i = 0; i < 8; i++) await tick();
+  assert.equal(proxied(), 0, 'the source rests');
+  await app.sourceFetch('s_0000000000000001', '/axis-cgi/com/ptz.cgi?camera=1&move=home');
+  assert.equal(proxied(), 1, 'what a user asks for goes through');
+});
+
+test('a failing hub answer keeps the known sources', async () => {
+  let ok = true;
+  const app = await browser({ route: hubRoute(() => [hubSource(1)], (url) => (
+    url.pathname.endsWith('/sources.cgi') && !ok ? bad(500) : undefined)) });
+  for (let i = 0; i < 6; i++) await tick();
+  ok = false;
+  await app.win.MicroVms.reloadSources();
+  assert.equal(app.state.sources.length, 1);
+  assert.equal(app.state.channels.length, 2);
 });
 
 test('an external tile asks for resolutions of its own camera', async () => {

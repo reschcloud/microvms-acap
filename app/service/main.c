@@ -307,6 +307,11 @@ static long auth_methods(const char *url) {
     return !strncasecmp(url, "https://", 8) ? (long)(CURLAUTH_DIGEST | CURLAUTH_BASIC) : (long)CURLAUTH_DIGEST;
 }
 
+/* 504 = the camera could not be reached at all, 502 = it answered with an error. */
+static int upstream_status(const char *code) {
+    return !strcmp(code, "timeout") || !strcmp(code, "unreachable") || !strcmp(code, "tls") ? 504 : 502;
+}
+
 static int http_request(const source *src, const char *method, const char *path,
                         const char *body, const char *content_type,
                         const char *username, const char *password, http_result *out) {
@@ -493,7 +498,7 @@ static const char *proxy_stream(FCGX_Request *req, const source *src, const char
         /* No answer at all, or an answer that is not the file. */
         const char *code = ctx.status == 401 || ctx.status == 403 ? "auth"
             : rc != CURLE_OK && !ctx.status ? curl_error_code(rc) : "upstream";
-        reply_error(req, 502, code);
+        reply_error(req, upstream_status(code), code);
         return code;
     }
     return rc == CURLE_OK ? NULL : curl_error_code(rc);
@@ -1072,7 +1077,7 @@ static void handle_vapix(FCGX_Request *req) {
                source_id, method, path_len, url, code, (int)r.code, (long long)(mono_ms() - t0));
         set_source_status(index, 0, code);
         http_result_free(&r);
-        reply_error(req, 502, code);
+        reply_error(req, upstream_status(code), code);
         return;
     }
     syslog(LOG_INFO, "vapix source=%s method=%s path=%.*s upstream=%ld (%lld ms)",
@@ -1134,7 +1139,7 @@ static void handle_stream_token(FCGX_Request *req) {
                source_id, src->url, code, ok ? r.status : 0L, ok ? 0 : (int)r.code, (long long)(mono_ms() - t0));
         set_source_status(index, 0, code);
         http_result_free(&r);
-        reply_error(req, 502, code);
+        reply_error(req, upstream_status(code), code);
         return;
     }
     set_source_status(index, 1, "");

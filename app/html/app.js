@@ -91,6 +91,7 @@
     sourceLadders: new Map(),    // source id -> resolution ladder
     wsSchemes: new Map(),        // source id -> WebSocket scheme that delivered a picture
     streaming: false,            // the first streams were started
+    localChannels: null,
     localRole: { admin: false, operator: false, viewer: true },
   };
 
@@ -259,6 +260,10 @@
     if (!sourceById(sourceId)) {
       return Promise.reject(Object.assign(new Error(`unknown source ${sourceId}`), { status: 404 }));
     }
+    // Background polling leaves a source alone that did not answer; users' actions get through.
+    if (opts.background && sourceResting(sourceId)) {
+      return Promise.reject(Object.assign(new Error(t('sources.offline')), { status: 503, resting: true }));
+    }
     const method = String(opts.method || 'GET').toUpperCase();
     const params = new URLSearchParams({ source: sourceId, url });
     if (opts.transfer) params.set('transfer', opts.transfer);
@@ -270,8 +275,31 @@
       signal: opts.signal,
       credentials: credentialsMode(),
       cache: 'no-store',
+      ...(opts.keepalive ? { keepalive: true } : {}),
+    }).then((res) => {
+      noteSource(sourceId, res.status !== 504);   // 504: the hub could not reach it
+      return res;
+    }, (err) => {
+      // Ours to cancel, not the camera's fault; a timeout is.
+      if (err?.name !== 'AbortError') noteSource(sourceId, false);
+      throw err;
     });
   }
+
+  // A source that does not answer costs the hub and the browser a timeout per call.
+  const REST_FIRST_MS = 30 * 1000;
+  const REST_MAX_MS = 5 * MIN;
+  const sourceRest = new Map();   // source id -> { failures, until }
+
+  function noteSource(id, ok) {
+    if (ok) { sourceRest.delete(id); return; }
+    const failures = (sourceRest.get(id)?.failures || 0) + 1;
+    // Parallel calls fail together: that is one failure, not many.
+    if (sourceResting(id)) return;
+    sourceRest.set(id, { failures, at: Date.now(), until: Date.now() + Math.min(REST_MAX_MS, REST_FIRST_MS * 2 ** (failures - 1)) });
+  }
+  const justFailed = (id) => Date.now() - (sourceRest.get(id)?.at ?? -Infinity) < 15 * 1000;
+  const sourceResting = (id) => (sourceRest.get(id)?.until || 0) > Date.now();
 
   /** 16 hex digits naming one file transfer through the hub; '' for the local camera. */
   function newTransfer(sourceId) {
@@ -486,13 +514,15 @@
     el.classList.remove('hidden');
   }
 
+  /** Every camera call ends: with the caller's signal or after 12 s. */
+  function withTimeout(signal) {
+    if (!AbortSignal.timeout || (signal && !AbortSignal.any)) return signal;
+    const timeout = AbortSignal.timeout(12000);
+    return signal ? AbortSignal.any([signal, timeout]) : timeout;
+  }
+
   async function fetchText(url, opts, source = 'local') {
-    let signal = opts?.signal;
-    if (AbortSignal.timeout && (!signal || AbortSignal.any)) {
-      const timeout = AbortSignal.timeout(12000);
-      signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    }
-    const res = await sourceFetch(source, url, { ...opts, signal });
+    const res = await sourceFetch(source, url, { ...opts, signal: withTimeout(opts?.signal) });
     if (!res.ok) throw Object.assign(new Error(`${res.status} ${res.statusText} (${url.split('?')[0]})`), { status: res.status });
     return res.text();
   }
@@ -510,8 +540,8 @@
     return el;
   }
 
-  async function fetchParams(group, source = 'local') {
-    const text = await fetchText(`/axis-cgi/param.cgi?action=list&group=${encodeURIComponent(group)}`, undefined, source);
+  async function fetchParams(group, source = 'local', opts = undefined) {
+    const text = await fetchText(`/axis-cgi/param.cgi?action=list&group=${encodeURIComponent(group)}`, opts, source);
     const out = {};
     text.split(/\r?\n/).forEach((l) => {
       const i = l.indexOf('=');
@@ -754,14 +784,14 @@
     return ladder;
   }
 
-  async function loadResolutions(source = 'local') {
-    let ladder = [];
-    try {
-      const p = await fetchParams('Properties.Image.Resolution', source);
-      ladder = resolutionLadder(p['root.Properties.Image.Resolution'] ?? p['Properties.Image.Resolution']);
-    } catch (e) { ladder = []; }
-    state.sourceLadders.set(source, ladder);
-    if (source === 'local') state.resolutionLadder = ladder;
+  async function fetchLadder(source = 'local', opts = undefined) {
+    const p = await fetchParams('Properties.Image.Resolution', source, opts);
+    return resolutionLadder(p['root.Properties.Image.Resolution'] ?? p['Properties.Image.Resolution']);
+  }
+
+  async function loadResolutions() {
+    try { state.resolutionLadder = await fetchLadder(); } catch (e) { state.resolutionLadder = []; }
+    state.sourceLadders.set('local', state.resolutionLadder);
   }
 
   const resText = (r) => `${r.w}x${r.h}`;
@@ -1124,78 +1154,120 @@
     }
     if (!localChannels.length) localChannels.push({ camera: 1, name: t('channel.default', { n: 1 }) });
     state.channelCount = Math.max(1, count);
-
-    const channels = localChannels.map((c) => ({ ...c, source: 'local' }));
-    state.channelInfoById.clear();
-    state.sourceChannels.set('local', state.channelCount);
-    for (const c of channels) {
-      state.channelInfoById.set(c.camera, { source: 'local', camera: c.camera, name: c.name, sourceName: '' });
-    }
-
-    // External sources: load their channels through the hub proxy. If one is
-    // offline, fall back to the stored channel count so the source stays visible.
-    await Promise.all(state.sources.map(async (src) => {
-      let remoteCount = src.channels || 1;
-      let remoteNames = {};
-      try {
-        const p = await fetchParams('Properties.Image.NbrOfViews', src.id);
-        const n = parseInt(p['root.Properties.Image.NbrOfViews'] || p['Properties.Image.NbrOfViews'], 10);
-        if (Number.isFinite(n) && n > 0) remoteCount = Math.min(SOURCE_MAX_CHANNELS_UI, n);
-      } catch (e) { /* use stored count */ }
-      try { remoteNames = await fetchParams('Image', src.id); } catch (e) { /* names optional */ }
-      const getRemote = (i, key) => remoteNames[`root.Image.I${i}.${key}`] ?? remoteNames[`Image.I${i}.${key}`];
-      let added = 0;
-      for (let i = 0; i < remoteCount; i++) {
-        if ((getRemote(i, 'Enabled') || 'yes').toLowerCase() === 'no') continue;
-        const localCamera = i + 1;
-        const gid = channelId(src.id, localCamera);
-        const name = getRemote(i, 'Name') || t('channel.default', { n: localCamera });
-        channels.push({ camera: gid, realCamera: localCamera, source: src.id, sourceName: src.name, name });
-        state.channelInfoById.set(gid, { source: src.id, camera: localCamera, name, sourceName: src.name });
-        added++;
-      }
-      if (!added) {
-        // Offline/unknown source: still offer one channel so it can be selected
-        // and show its connection error instead of silently disappearing.
-        const gid = channelId(src.id, 1);
-        const name = t('channel.default', { n: 1 });
-        channels.push({ camera: gid, realCamera: 1, source: src.id, sourceName: src.name, name });
-        state.channelInfoById.set(gid, { source: src.id, camera: 1, name, sourceName: src.name });
-      }
-      state.sourceChannels.set(src.id, Math.max(1, remoteCount));
-    }));
-
-    state.channels = channels;
-    if (state.streaming) keepStreams(applyLayout); else applyLayout();
+    state.localChannels = localChannels;
+    composeChannels();
     const saved = parseInt(store.get('channel'), 10);
-    const wanted = channels.some((c) => c.camera === saved) ? saved : channels[0].camera;
+    const wanted = state.channels.some((c) => c.camera === saved) ? saved : state.channels[0].camera;
     const target = state.tiles.find((tile) => tile.visible && tile.channel === wanted);
-    if (target) setActiveTile(target);
+    if (target && !state.streaming) setActiveTile(target);
     syncLayoutControls();
+    // External cameras answer when they can; nothing here waits for them.
+    for (const src of state.sources) loadSourceDetails(src);
+  }
+
+  /**
+   * The channel list from what is known right now: the local channels plus, for every
+   * source, the details it reported last (this session or an earlier one), else the
+   * channel count stored in the hub. An offline source stays selectable.
+   */
+  function composeChannels() {
+    const channels = (state.localChannels || []).map((c) => ({ ...c, source: 'local' }));
+    const infos = new Map(channels.map((c) => [c.camera, { source: 'local', camera: c.camera, name: c.name, sourceName: '' }]));
+    state.sourceChannels.set('local', state.channelCount);
+    for (const src of state.sources) {
+      const details = sourceDetails(src);
+      const count = details.count || src.channels || 1;
+      const cameras = details.cameras?.length ? details.cameras
+        : Array.from({ length: count }, (_, i) => ({ camera: i + 1, name: '' }));
+      for (const c of cameras) {
+        const gid = channelId(src.id, c.camera);
+        const name = c.name || t('channel.default', { n: c.camera });
+        channels.push({ camera: gid, realCamera: c.camera, source: src.id, sourceName: src.name, name });
+        infos.set(gid, { source: src.id, camera: c.camera, name, sourceName: src.name });
+      }
+      state.sourceChannels.set(src.id, count);
+      state.sourceProfiles.set(src.id, details.profiles || []);
+      state.sourceLadders.set(src.id, details.ladder || []);
+    }
+    state.channels = channels;
+    state.channelInfoById = infos;
+    if (state.streaming) keepStreams(applyLayout); else applyLayout();
+  }
+
+  // Kept over a reload, so an external tile starts with the right size at once.
+  const sourceDetailsById = new Map();
+  function sourceDetails(src) {
+    if (!sourceDetailsById.has(src.id)) {
+      let known = {};
+      try { known = JSON.parse(store.get(`source.${src.id}`) || '{}') || {}; } catch (e) { /* start without */ }
+      sourceDetailsById.set(src.id, known);
+    }
+    return sourceDetailsById.get(src.id);
+  }
+
+  /** Channels, stream profiles and resolutions of one source; parts that fail stay as known. */
+  async function loadSourceDetails(src) {
+    if (src.detailsLoading) return;
+    src.detailsLoading = true;
+    const known = sourceDetails(src);
+    const next = { ...known };
+    const part = async (load) => { try { await load(); return true; } catch (e) { return false; } };
+    const background = { background: true };
+    const results = await Promise.all([
+      part(async () => {
+        const p = await fetchParams('Properties.Image.NbrOfViews', src.id, background);
+        const n = parseInt(p['root.Properties.Image.NbrOfViews'] || p['Properties.Image.NbrOfViews'], 10);
+        if (n > 0) next.count = Math.min(SOURCE_MAX_CHANNELS_UI, n);
+      }),
+      part(async () => { next.names = await fetchParams('Image', src.id, background); }),
+      part(async () => { next.profiles = await fetchStreamProfiles(src.id, background); }),
+      part(async () => { next.ladder = await fetchLadder(src.id, background); }),
+    ]);
+    src.detailsLoading = false;
+    src.detailsLoaded = results.every(Boolean);
+    if (!state.sources.includes(src)) return;         // removed or reloaded meanwhile
+    if (next.names) {
+      const get = (i, key) => next.names[`root.Image.I${i}.${key}`] ?? next.names[`Image.I${i}.${key}`];
+      next.cameras = Array.from({ length: next.count || src.channels || 1 }, (_, i) => i)
+        .filter((i) => (get(i, 'Enabled') || 'yes').toLowerCase() !== 'no')
+        .map((i) => ({ camera: i + 1, name: get(i, 'Name') || '' }));
+      delete next.names;
+    }
+    const text = JSON.stringify(next);
+    if (text === JSON.stringify(known)) return;
+    sourceDetailsById.set(src.id, next);
+    store.set(`source.${src.id}`, text);
+    composeChannels();
+    for (const tile of state.tiles) {
+      if (tile.channel == null || sourceOfChannel(tile.channel) !== src.id) continue;
+      const choice = tile.streamed;
+      const preference = store.get(`stream.${tile.channel}`);
+      if (preference && (next.profiles || []).some((p) => p.name === preference)) tile.profile = preference;
+      renderTileMenu(tile);
+      // Started before the camera's sizes were known: ask for the right one now.
+      const now = tile.visible && tile.mode === 'live' && tile.pipeline && choice ? liveChoice(tile) : null;
+      if (now && (now.res !== choice.res || now.profile !== choice.profile)) restartTileIfLive(tile);
+    }
   }
   const SOURCE_MAX_CHANNELS_UI = 64;
 
-  async function loadStreamProfiles(source = 'local') {
-    let list = [];
-    try {
-      const res = await sourceFetch(source, '/axis-cgi/streamprofile.cgi', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiVersion: '1.0', method: 'list', params: { streamProfileName: [] } }),
-      });
-      if (res.ok) {
-        const j = await res.json();
-        const raw = j.data && j.data.streamProfile;
-        list = Array.isArray(raw) ? raw : [];
-      }
-    } catch (e) { list = []; }
-    state.sourceProfiles.set(source, list);
-    if (source === 'local') state.streamProfiles = list;
+  async function fetchStreamProfiles(source = 'local', opts = {}) {
+    const text = await fetchText('/axis-cgi/streamprofile.cgi', {
+      ...opts,
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ apiVersion: '1.0', method: 'list', params: { streamProfileName: [] } }),
+    }, source);
+    const raw = JSON.parse(text).data?.streamProfile;
+    return Array.isArray(raw) ? raw : [];
   }
 
-  async function loadAllStreamProfiles() {
-    await Promise.all(['local', ...state.sources.map((src) => src.id)].map((source) => loadStreamProfiles(source)));
+  /** Profiles of the local camera; an external source brings its own (loadSourceDetails). */
+  async function loadStreamProfiles() {
+    try { state.streamProfiles = await fetchStreamProfiles(); } catch (e) { state.streamProfiles = []; }
+    state.sourceProfiles.set('local', state.streamProfiles);
     for (const tile of state.tiles) {
+      if (tile.pipeline) { renderTileMenu(tile); continue; }
       loadTilePreferences(tile);
       renderTileMenu(tile);
     }
@@ -1243,16 +1315,25 @@
     });
   }
 
-  async function loadRecordingSources() {
+  const CATALOG_EVERY = 10 * MIN;       // recording source names hardly ever change
+  const catalogAsked = new Map();       // source id -> time of the last answer or refusal
+
+  /** Recording source names of the cameras in view (or of `sources`), rarely asked again. */
+  async function loadRecordingSources(sources = [...new Set(timelineChannels().map(sourceOfChannel))]) {
     if (!access.archive) return;
-    const sources = ['local', ...state.sources.map((src) => src.id)];
-    await Promise.all(sources.map(async (source) => {
+    const due = sources.filter((source) => !(Date.now() - (catalogAsked.get(source) ?? -Infinity) < CATALOG_EVERY));
+    await Promise.all(due.map(async (source) => {
       try {
-        const doc = await fetchXml('/axis-cgi/record/list.cgi?listentity=source', undefined, source);
+        const doc = await fetchXml('/axis-cgi/record/list.cgi?listentity=source', { background: true }, source);
+        catalogAsked.set(source, Date.now());
         const list = Array.from(xmlElement(doc, 'sources').getElementsByTagName('source'), (el) => el.textContent.trim());
         state.sourceCatalogs.set(source, list);
         if (source === 'local') state.sourceCatalog = list;
-      } catch (e) { /* some cameras don't report source identifiers */ }
+      } catch (e) {
+        // Some cameras don't report source identifiers; an unreachable one may later.
+        const unreachable = sourceResting(source) || ['AbortError', 'TimeoutError', 'TypeError'].includes(e.name);
+        if (!unreachable) catalogAsked.set(source, Date.now());
+      }
     }));
   }
 
@@ -1283,12 +1364,13 @@
 
   async function listRecordings(from, to, { channel = state.channel, signal } = {}) {
     const source = sourceOfChannel(channel);
+    await loadRecordingSources([source]);
     const { rows, complete } = await listRecordingRows(from, to, { signal, source });
     return { ...selectChannel(rows, channel), complete };
   }
 
   /** All recordings in a range, every source (paged); the channel split is selectChannel's job. */
-  async function listRecordingRows(from, to, { signal, source = 'local' } = {}) {
+  async function listRecordingRows(from, to, { signal, source = 'local', background = false } = {}) {
     if (to != null && to < from) return { rows: [], complete: true };
     const p = new URLSearchParams({ starttime: isoUtc(from), sortorder: 'ascending', maxnumberofresults: String(PAGE_SIZE) });
     if (to != null) p.set('stoptime', isoUtc(to));
@@ -1297,7 +1379,7 @@
       signal?.throwIfAborted();
       // Axis pages with the index of the first result; IDs deduplicate an overlapping boundary.
       if (page) p.set('startatresultnumber', String(seen.size));
-      const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal }, source);
+      const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal, background }, source);
       const container = doc.getElementsByTagName('recordings')[0];
       const rows = parseRecordings(doc);
       const before = seen.size;
@@ -1314,6 +1396,8 @@
 
   async function findRecordingAtOrAfter(time, options, exclude) {
     const source = options.source || sourceOfChannel(options.channel);
+    // The other tiles wait for this answer: do not sit out a timeout just seen.
+    if (justFailed(source)) throw new Error(t('sources.offline'));
     const p = new URLSearchParams({ starttime: isoUtc(time), sortorder: 'ascending', maxnumberofresults: '200' });
     const doc = await fetchXml(`/axis-cgi/record/list.cgi?${p}`, { signal: options.signal }, source);
     const different = (r) => !exclude || r.id !== exclude.id || r.disk !== exclude.disk;
@@ -3326,51 +3410,75 @@
       if (!sourceGroups.has(source)) sourceGroups.set(source, []);
       sourceGroups.get(source).push(channel);
     }
-    let results;
-    try {
-      const groups = await Promise.all([...sourceGroups.entries()].map(async ([source, list]) => {
-        try {
-          const { rows, complete } = await listRecordingRows(from, to, { signal: request.signal, source });
-          return list.map((channel) => ({ channel, ...selectChannel(rows, channel), complete }));
-        } catch (error) {
-          return list.map((channel) => ({ channel, error }));
+    // Every source shows as soon as it answers. One that fails keeps what it showed:
+    // an empty lane would claim that there is no footage.
+    const map = new Map(channels.filter((c) => state.recordingsByChannel.has(c))
+      .map((c) => [c, state.recordingsByChannel.get(c)]));
+    state.recordingsByChannel = map;
+    const failed = new Map();     // source id -> error
+    await Promise.all([...sourceGroups.entries()].map(async ([source, list]) => {
+      try {
+        await loadRecordingSources([source]);
+        const { rows, complete } = await listRecordingRows(from, to, { signal: request.signal, source, background });
+        if (request.signal.aborted) return;
+        for (const channel of list) map.set(channel, { ...selectChannel(rows, channel), complete });
+        noteRecordingNow(rows, list, to);
+      } catch (error) {
+        if (request.signal.aborted) return;
+        failed.set(source, error);
+        for (const channel of list) {
+          const last = map.get(channel);
+          if (last) map.set(channel, { ...last, complete: false });
+          if (sourceGroups.size > 1) state.recordingNow.delete(channel);
         }
-      }));
-      results = groups.flat();
-    } catch (e) {
-      results = channels.map((channel) => ({ channel, error: e }));
-    }
+      }
+      if (sourceGroups.size > 1) draw();
+    }));
     if (request.signal.aborted) return;
-    const map = new Map();
-    let failed = null;
     let incomplete = false;
     let anyVisible = false;
     let unknownVisible = false;
     const visible = (r) => r.start < viewEnd && recStop(r) > viewStart;
-    for (const result of results) {
-      if (result.error) { failed = failed || result.error; continue; }
-      map.set(result.channel, { recs: result.recs, unknown: result.unknown, complete: result.complete });
-      if (!result.complete) incomplete = true;
-      if (result.recs.some(visible)) anyVisible = true;
-      if (result.unknown.some(visible)) unknownVisible = true;
+    for (const [channel, data] of map) {
+      if (!data.complete && !failed.has(sourceOfChannel(channel))) incomplete = true;
+      if (data.recs.some(visible)) anyVisible = true;
+      if (data.unknown.some(visible)) unknownVisible = true;
     }
-    state.recordingsByChannel = map;
     // Playback needs footage: without any in the loaded window the transport and
     // the archive entry are disabled. A failed request keeps the last knowledge.
-    if (!failed && map.size === channels.length) {
+    if (!failed.size && map.size === channels.length) {
       state.hasRecordings = [...map.values()].some((data) => data.recs.length > 0 || data.unknown.length > 0);
     }
     const active = map.get(state.channel);
     state.recordings = active ? active.recs : [];
     state.unassignedRecordings = active ? active.unknown : [];
-    timelineStatus(incomplete ? t('tl.partial')
+    const failedNames = [...failed.keys()].filter((source) => source !== 'local').map(sourceNameOf);
+    timelineStatus(failed.has('local') && !anyVisible ? t('toast.timeline', { msg: failed.get('local').message })
+      : failedNames.length ? t('tl.sourceFailed', { names: failedNames.join(', ') })
+      : incomplete ? t('tl.partial')
       : unknownVisible ? t('tl.unknown')
       : anyVisible ? ''
-      : failed ? t('toast.timeline', { msg: failed.message })
       : t('tl.empty'));
     updateAudioOption();
+    updateAllTileUi();
     updateModeUi();
     resizeCanvas();
+  }
+
+  /** The loaded list reaches up to now: it also says which channels record right now. */
+  function noteRecordingNow(rows, channels, to) {
+    const now = nowCamera();
+    if (to < now - MIN) return;
+    const ongoing = (r) => r.status === 'recording' && (!r.stop || r.stop > now - MIN);
+    for (const c of channels) state.recordingNow.set(c, selectChannel(rows, c).recs.some(ongoing));
+  }
+
+  /** The 30 s poll: one call per camera in view, none while nobody looks. */
+  function pollRecordings() {
+    if (document.visibilityState === 'hidden' || !state.streaming) return;
+    const margin = (state.viewEnd - state.viewStart) * 0.5;
+    refreshRecordings(true);
+    if (state.viewEnd + margin < nowCamera()) refreshActiveRecording();   // looking at the past
   }
 
   function updateAudioOption() {
@@ -4568,10 +4676,8 @@
         groups.get(source).push(c);
       }
       await Promise.all([...groups.entries()].map(async ([source, list]) => {
-        const { rows } = await listRecordingRows(now - 5 * MIN, now, { signal: request.signal, source });
-        if (request.signal.aborted) return;
-        const ongoing = (r) => r.status === 'recording' && (!r.stop || r.stop > now - MIN);
-        for (const c of list) state.recordingNow.set(c, selectChannel(rows, c).recs.some(ongoing));
+        const { rows } = await listRecordingRows(now - 5 * MIN, now, { signal: request.signal, source, background: true });
+        if (!request.signal.aborted) noteRecordingNow(rows, list, now);
       }));
     } catch (e) {
       if (request.signal.aborted) return;
@@ -4607,14 +4713,39 @@
     } catch (e) { /* stays non-admin */ }
   }
 
+  /** Returns false when the hub did not answer; the known sources then stay. */
   async function loadSources() {
     try {
-      const res = await fetch('/local/microvms/sources.cgi', { credentials: credentialsMode(), cache: 'no-store' });
-      state.sourcesAvailable = res.ok;
-      if (!res.ok) { state.sources = []; return; }
+      const res = await fetch('/local/microvms/sources.cgi',
+        { credentials: credentialsMode(), cache: 'no-store', signal: withTimeout() });
+      if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
       const data = await res.json();
-      state.sources = Array.isArray(data?.sources) ? data.sources : [];
-    } catch (e) { state.sources = []; state.sourcesAvailable = false; }
+      const before = new Map(state.sources.map((src) => [src.id, src]));
+      state.sources = (Array.isArray(data?.sources) ? data.sources : []).map((src) => {
+        const { detailsLoaded, detailsLoading } = before.get(src.id) || {};
+        return Object.assign(before.get(src.id) || {}, src, { detailsLoaded, detailsLoading });
+      });
+      state.sourcesAvailable = true;
+      return true;
+    } catch (e) {
+      if (!state.sources.length) state.sourcesAvailable = false;
+      return false;
+    }
+  }
+
+  const sourceSignature = () => state.sources.map((s) => `${s.id} ${s.slot} ${s.channels} ${s.url} ${s.name}`).join('\n');
+
+  /** Another browser may have changed the sources; a source that was offline may be back. */
+  async function pollSources() {
+    if (document.visibilityState === 'hidden' || state.renamingBusy) return;
+    const before = sourceSignature();
+    if (!(await loadSources())) return;
+    if (sourceSignature() !== before) {
+      composeChannels();
+      if (!state.renamingSource) renderSources();
+      document.dispatchEvent(new CustomEvent('microvms:sources'));
+    } else if ($('hubDialog')?.open && !state.renamingSource) renderSources();
+    for (const src of state.sources) if (!src.detailsLoaded) loadSourceDetails(src);
   }
 
   const SOURCE_ERRORS = new Set([
@@ -4808,6 +4939,7 @@
     else dialog?.classList.remove('hidden');
     renderSources();
     renderDiscovered();
+    pollSources();                 // the state shown so far may be a minute old
   }
 
   function closeHub() {
@@ -4860,13 +4992,8 @@
         toast(t(okKey));
       }
       await loadSources();
-      await Promise.all([
-        loadChannels(),
-        loadAllStreamProfiles(),
-        loadResolutions(),
-        ...state.sources.map((src) => loadResolutions(src.id)),
-      ]);
-      for (const tile of state.tiles) renderTileMenu(tile);
+      composeChannels();
+      for (const src of state.sources) if (!src.detailsLoaded) loadSourceDetails(src);
       renderSources();
       renderDiscovered();
       document.dispatchEvent(new CustomEvent('microvms:sources'));
@@ -5373,6 +5500,7 @@
     if (document.visibilityState === 'hidden') return;
     updatePing();
     retryWaiting();
+    pollRecordings();
   });
   window.addEventListener('online', retryWaiting);
   setInterval(superviseStreams, 1000);
@@ -5419,10 +5547,7 @@
     reloadSources: async () => {
       await loadSources();
       await loadChannels();
-      await loadAllStreamProfiles();
-      await loadResolutions();
       renderSources();
-      for (const tile of state.tiles) renderTileMenu(tile);
       refreshRecordings();
       refreshActiveRecording();
     },
@@ -5470,8 +5595,7 @@
     await Promise.all([loadLocalRole(), loadSources()]);
     renderSources();
     document.dispatchEvent(new CustomEvent('microvms:sources'));
-    await Promise.all([loadChannels(), loadAllStreamProfiles(), loadResolutions(), loadAudioSupport(),
-      ...state.sources.map((src) => loadResolutions(src.id))]);
+    await Promise.all([loadChannels(), loadStreamProfiles(), loadResolutions(), loadAudioSupport()]);
     if (session && Array.isArray(session.channels)) {
       session.channels.forEach((camera, index) => {
         const tile = state.tiles[index];
@@ -5497,10 +5621,9 @@
     document.dispatchEvent(new CustomEvent('microvms:channel', { detail: { channel: state.active == null ? null : activeTile().channel, previous: null } }));
     state.streaming = true;
     if (!activeTile().intent) goLiveAll();
-    await loadRecordingSources();
     refreshRecordings();
     refreshActiveRecording();
-    setInterval(() => { loadRecordingSources().then(() => refreshRecordings(true)); refreshActiveRecording(); }, 30 * 1000);
-    setInterval(() => { loadStorage(); }, 60 * 1000);
+    setInterval(pollRecordings, 30 * 1000);
+    setInterval(() => { loadStorage(); pollSources(); }, 60 * 1000);
   })();
 })();
