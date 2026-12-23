@@ -71,8 +71,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
   in `localdata/bookmarks.json`, the source/secret store in
   `localdata/sources.json`, an SNTP server on UDP 123 for external cameras, stream
   diagnostics in syslog (ADR 0041), and
-  supervision of `microvms-stats`. `store.c`, `sources.c`, `ntp.c` and `discover.c` are
-  plain libc/POSIX and host-tested; keep curl and FastCGI platform code in `main.c`.
+  supervision of `microvms-stats`. `store.c`, `sources.c`, `ntp.c`, `discover.c` and
+  `proxy.c` are plain libc/POSIX and host-tested; keep curl and FastCGI platform code in `main.c`.
   Discovery (ADR 0039) uses SSDP M-SEARCH plus raw mDNS (`_axis-video._tcp`,
   `_vapix-http._tcp`) and enriches found cameras via rootdesc/basicdeviceinfo; NTP setup
   is best effort and reports `ntpError` per source without blocking the add.
@@ -111,6 +111,9 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
   to the `viewer` CGI.
 - The app only touches action rules and configurations whose name starts with
   "Micro VMS marker"; it never stops a recording.
+- The Hub proxy runs with admin rights on the external camera. A new VAPIX call needs its
+  own entry in `service/proxy.c` and a test (ADR 0042); never compare path prefixes or
+  forward a JSON body from the browser.
 - The browser loads nothing from third parties; the app talks only to the camera's own
   origin.
 
@@ -118,8 +121,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
 
 - `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX,
   playback/export logic and `markers.js`.
-- `make -C tests/service` builds and runs the marker store, source store, NTP packet and
-  discovery parser tests with the host C compiler (with ASan/UBSan where available).
+- `make -C tests/service` builds and runs the marker store, source store, NTP packet,
+  proxy rule and discovery parser tests with the host C compiler (with ASan/UBSan where available).
 - A static preview needs mocked API responses; it does not verify streaming or export.
   Playback/export checks need a camera with recordings on configured SD/NAS storage.
 - Camera smoke test: install/start the app and check storage, live view, archive jump,

@@ -21,6 +21,7 @@
 #define _GNU_SOURCE
 #include "discover.h"
 #include "ntp.h"
+#include "proxy.h"
 #include "sources.h"
 #include "store.h"
 
@@ -221,7 +222,6 @@ static void reply_marker(FCGX_Request *req, const marker *m) {
 
 typedef struct {
     long status;
-    char content_type[128];
     char local_ip[64];
     sbuf body;
     CURLcode code;
@@ -269,6 +269,13 @@ static const char *curl_error_code(CURLcode code) {
     }
 }
 
+/* Basic would send the password readable over plain HTTP. Over HTTPS it must stay
+ * possible: AXIS OS 12.1+ offers nothing else there by default ("Recommended"
+ * authentication policy). curl prefers Digest where the camera offers both. */
+static long auth_methods(const char *url) {
+    return !strncasecmp(url, "https://", 8) ? (long)(CURLAUTH_DIGEST | CURLAUTH_BASIC) : (long)CURLAUTH_DIGEST;
+}
+
 static int http_request(const source *src, const char *method, const char *path,
                         const char *body, const char *content_type,
                         const char *username, const char *password, http_result *out) {
@@ -289,11 +296,12 @@ static int http_request(const source *src, const char *method, const char *path,
     curl_easy_setopt(curl, CURLOPT_URL, url);
     if (username && *username) {
         curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
-        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_ANY);
+        curl_easy_setopt(curl, CURLOPT_HTTPAUTH, auth_methods(url));
     }
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);   /* send exactly the checked path */
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -322,10 +330,6 @@ static int http_request(const source *src, const char *method, const char *path,
     out->code = rc;
     if (rc == CURLE_OK) {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &out->status);
-        char *ct = NULL;
-        if (curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &ct) == CURLE_OK && ct) {
-            snprintf(out->content_type, sizeof out->content_type, "%s", ct);
-        }
         char *ip = NULL;
         if (curl_easy_getinfo(curl, CURLINFO_LOCAL_IP, &ip) == CURLE_OK && ip) {
             snprintf(out->local_ip, sizeof out->local_ip, "%s", ip);
@@ -343,6 +347,7 @@ typedef struct {
     int headers_sent;
     long status;
     char content_type[128];
+    const char *response_type;   /* what the browser is told (ADR 0042) */
 } stream_ctx;
 
 static size_t curl_header_cb(char *ptr, size_t size, size_t nmemb, void *userdata) {
@@ -373,68 +378,48 @@ static size_t curl_stream_write(char *ptr, size_t size, size_t nmemb, void *user
     size_t n = size * nmemb;
     if (!ctx->headers_sent) {
         long st = ctx->status ? ctx->status : 502;
-        const char *type = ctx->content_type[0] ? ctx->content_type : "application/octet-stream";
-        if (st < 200 || st >= 300) {
-            FCGX_FPrintF(ctx->req->out, "Status: %ld Error\r\nContent-Type: application/json; charset=utf-8\r\n"
-                         "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n{\"error\":\"upstream\"}\n", st);
-            ctx->headers_sent = 1;
-            return 0;
-        }
+        /* An error page instead of the file: the caller answers with 502. */
+        if (st < 200 || st >= 300 || !proxy_file_type_ok(ctx->content_type)) return 0;
         FCGX_FPrintF(ctx->req->out, "Status: %ld OK\r\nContent-Type: %s\r\n"
-                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n", st, type);
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n", st, ctx->response_type);
         ctx->headers_sent = 1;
     }
     if (FCGX_PutStr(ptr, (int)n, ctx->req->out) < 0) return 0;
     return n;
 }
 
-static void proxy_stream(FCGX_Request *req, const source *src, const char *method, const char *path,
-                          const char *body, const char *content_type) {
+static void proxy_stream(FCGX_Request *req, const source *src, const char *path, const char *response_type) {
     CURL *curl = curl_easy_init();
     if (!curl) { reply_error(req, 502, "unreachable"); return; }
     char url[SOURCE_URL_MAX + 2048];
     snprintf(url, sizeof url, "%s%s", src->url, path);
     char userpwd[SOURCE_USER_MAX + SOURCE_PASS_MAX + 4];
     snprintf(userpwd, sizeof userpwd, "%s:%s", src->username, src->password);
-    int is_post = method && strcmp(method, "GET") != 0;
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_USERPWD, userpwd);
-    curl_easy_setopt(curl, CURLOPT_HTTPAUTH, (long)CURLAUTH_ANY);
+    curl_easy_setopt(curl, CURLOPT_HTTPAUTH, auth_methods(url));
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);   /* send exactly the checked path */
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Micro VMS Hub");
-    if (is_post) {
-        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body ? body : "");
-        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)(body ? strlen(body) : 0));
-    } else {
-        curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
-    }
-    struct curl_slist *headers = NULL;
-    char ctype[160];
-    if (content_type && *content_type) {
-        snprintf(ctype, sizeof ctype, "Content-Type: %s", content_type);
-        headers = curl_slist_append(headers, ctype);
-    }
-    headers = curl_slist_append(headers, "Accept: */*");
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
     stream_ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.req = req;
+    ctx.response_type = response_type;
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header_cb);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &ctx);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_stream_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     CURLcode rc = curl_easy_perform(curl);
     if (!ctx.headers_sent) {
-        if (rc != CURLE_OK) reply_error(req, 502, "unreachable");
-        else reply_error(req, 502, "upstream");
+        /* No answer at all, or an answer that is not the file. */
+        reply_error(req, 502, rc != CURLE_OK && !ctx.status ? curl_error_code(rc) : "upstream");
     }
-    curl_slist_free_all(headers);
     curl_easy_cleanup(curl);
 }
 
@@ -492,19 +477,6 @@ static void copy_error_text(char *dst, size_t size, const char *text) {
     while (n + 1 < size && text[n]) n++;
     memcpy(dst, text, n);
     dst[n] = '\0';
-}
-
-static int group_has(const char *groups, const char *name) {
-    if (!groups || !name) return 0;
-    size_t n = strlen(name);
-    const char *p = groups;
-    while (*p) {
-        while (*p && !isalpha((unsigned char)*p)) p++;
-        const char *start = p;
-        while (*p && (isalnum((unsigned char)*p) || *p == '_')) p++;
-        if ((size_t)(p - start) == n && !strncasecmp(start, name, n)) return 1;
-    }
-    return 0;
 }
 
 static int parse_iso_utc(const char *text, int64_t *out) {
@@ -966,129 +938,6 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
 
 /* ------------------------------------------------------------ VAPIX proxy */
 
-static int path_allowed(const char *url) {
-    if (!url || url[0] != '/' || strlen(url) > 4000) return 0;
-    if (strstr(url, "..") || strchr(url, '\\')) return 0;
-    for (const unsigned char *p = (const unsigned char *)url; *p; p++)
-        if (*p < 0x20 || *p == 0x7f || *p == ' ') return 0;
-    return !strncmp(url, "/axis-cgi/", 10) || !strcmp(url, "/vapix/services")
-        || !strncmp(url, "/vapix/services?", 16);
-}
-
-/* Checks that every query key is in the comma list; optionally returns action value. */
-static int query_keys_allowed(const char *url, const char *allowed_keys, char *action, size_t action_len) {
-    const char *q = strchr(url, '?');
-    if (action && action_len) action[0] = '\0';
-    if (!q) return 1;
-    const char *p = q + 1;
-    while (*p) {
-        const char *end = strchr(p, '&');
-        if (!end) end = p + strlen(p);
-        const char *eq = memchr(p, '=', (size_t)(end - p));
-        size_t klen = eq ? (size_t)(eq - p) : (size_t)(end - p);
-        int ok = 0;
-        const char *a = allowed_keys;
-        while (*a) {
-            const char *comma = strchr(a, ',');
-            size_t alen = comma ? (size_t)(comma - a) : strlen(a);
-            if (alen == klen && !strncmp(a, p, klen)) { ok = 1; break; }
-            if (!comma) break;
-            a = comma + 1;
-        }
-        if (!ok) return 0;
-        if (action && action_len && klen == 6 && !strncmp(p, "action", 6)) {
-            const char *v = eq ? eq + 1 : end;
-            size_t vlen = (size_t)(end - v);
-            if (vlen >= action_len) return 0;
-            memcpy(action, v, vlen);
-            action[vlen] = '\0';
-        }
-        p = *end ? end + 1 : end;
-    }
-    return 1;
-}
-
-/* Decides whether a proxied call is allowed and whether it is a write. */
-static int method_is(const char *body, const char *want) {
-    char method[64];
-    return json_string_value(body, "method", method, sizeof method) && !strcmp(method, want);
-}
-
-static int proxy_access(const char *method, const char *url, const char *groups,
-                        const char *body, int *is_write, const char **error) {
-    int admin = group_has(groups, "admin");
-    int operator_ = admin || group_has(groups, "operator");
-    int ptz = group_has(groups, "ptz");
-    int post = strcmp(method, "POST") == 0;
-    int get = strcmp(method, "GET") == 0;
-    *is_write = 0;
-    *error = NULL;
-    if (!get && !post) { *error = "method"; return 0; }
-    if (!path_allowed(url)) { *error = "invalid"; return 0; }
-    if (!strncmp(url, "/vapix/services", 15)) {
-        if (!post || !admin) { *error = admin ? "method" : "rights"; return 0; }
-        *is_write = 1;
-        return 1;
-    }
-    const char *p = url + 10;   /* after /axis-cgi/ */
-    if (!strncmp(p, "param.cgi", 9)) {
-        char action[16];
-        if (!get || !query_keys_allowed(url, "action,group", action, sizeof action) || strcmp(action, "list")) {
-            *error = "rights";
-            return 0;
-        }
-        return 1;
-    }
-    if (!strncmp(p, "basicdeviceinfo.cgi", 19)) {
-        if (!post || !method_is(body, "getAllUnrestrictedProperties")) {
-            *error = "method";
-            return 0;
-        }
-        return 1;
-    }
-    if (!strncmp(p, "time.cgi", 8)) {
-        if (!post || !method_is(body, "getDateTimeInfo")) { *error = "method"; return 0; }
-        return 1;
-    }
-    if (!strncmp(p, "streamprofile.cgi", 17)) {
-        if (!post || !method_is(body, "list")) { *error = "method"; return 0; }
-        return 1;
-    }
-    if (!strncmp(p, "network_settings.cgi", 20)) {
-        if (!post || !method_is(body, "getNetworkInfo")) { *error = "method"; return 0; }
-        return 1;
-    }
-    if (!strncmp(p, "record/list.cgi", 15) || !strncmp(p, "disks/list.cgi", 14)
-        || !strncmp(p, "jpg/image.cgi", 13)
-        || !strncmp(p, "record/export/exportrecording.cgi", 33)
-        || !strncmp(p, "usergroup.cgi", 13)) {
-        if (!get) { *error = "method"; return 0; }
-        return 1;
-    }
-    if (!strncmp(p, "com/ptz.cgi", 11)) {
-        if (!get) { *error = "method"; return 0; }
-        if (query_keys_allowed(url, "camera,query,info", NULL, 0)
-            && (strstr(url, "query=") || strstr(url, "info=1"))) return 1;
-        if (!query_keys_allowed(url, "camera,continuouspantiltmove,continuouszoommove,center,areazoom,"
-                               "move,gotoserverpresetname,query,info,imagewidth,imageheight,pan,tilt,zoom",
-                               NULL, 0)) {
-            *error = "invalid";
-            return 0;
-        }
-        *is_write = 1;
-        if (!(operator_ || ptz)) { *error = "rights"; return 0; }
-        return 1;
-    }
-    if (!strncmp(p, "virtualinput/activate.cgi", 25) || !strncmp(p, "virtualinput/deactivate.cgi", 27)) {
-        if (!get || !query_keys_allowed(url, "schemaversion,port", NULL, 0)) { *error = "method"; return 0; }
-        *is_write = 1;
-        if (!operator_) { *error = "rights"; return 0; }
-        return 1;
-    }
-    *error = "invalid";
-    return 0;
-}
-
 static void handle_vapix(FCGX_Request *req) {
     const char *method = FCGX_GetParam("REQUEST_METHOD", req->envp);
     const char *query = FCGX_GetParam("QUERY_STRING", req->envp);
@@ -1107,29 +956,22 @@ static void handle_vapix(FCGX_Request *req) {
     } else body[0] = '\0';
     size_t index = (size_t)(src - cam_sources.items);
     const char *groups = FCGX_GetParam("USER_GROUPS", req->envp);
-    int is_write = 0;
+    proxy_rule rule;
     const char *err = NULL;
-    if (!proxy_access(method, url, groups, body, &is_write, &err)) { reply_error(req, 403, err ? err : "rights"); return; }
-    if (is_write) {
-        const char *xrw = FCGX_GetParam("HTTP_X_REQUESTED_WITH", req->envp);
-        if (!xrw || strcmp(xrw, "microvms")) { reply_error(req, 403, "csrf"); return; }
-    }
-    const char *ctype = FCGX_GetParam("CONTENT_TYPE", req->envp);
+    if (!proxy_check(method, url, groups, &rule, &err)) { reply_error(req, 403, err); return; }
 
     int path_len = (int)strcspn(url, "?");
-    int stream_file = !strncmp(url, "/axis-cgi/record/export/exportrecording.cgi", 43)
-        || !strncmp(url, "/axis-cgi/jpg/image.cgi", 23);
     int64_t t0 = mono_ms();
-    if (stream_file) {
+    if (rule.stream) {
         syslog(LOG_INFO, "vapix stream source=%s method=%s path=%.*s", source_id, method, path_len, url);
-        proxy_stream(req, src, method, url, body, ctype);
+        proxy_stream(req, src, url, rule.response_type);
         set_source_status(index, 1, "");
         syslog(LOG_INFO, "vapix stream source=%s path=%.*s finished in %lld ms", source_id, path_len, url,
                (long long)(mono_ms() - t0));
         return;
     }
     http_result r;
-    int ok = http_request(src, method, url, body, ctype, src->username, src->password, &r);
+    int ok = http_request(src, method, url, rule.body ? rule.body : body, rule.body_type, src->username, src->password, &r);
     if (!ok) {
         const char *code = curl_error_code(r.code);
         syslog(LOG_WARNING, "vapix source=%s method=%s path=%.*s failed: %s (curl %d, %lld ms)",
@@ -1143,7 +985,6 @@ static void handle_vapix(FCGX_Request *req) {
            source_id, method, path_len, url, r.status, (long long)(mono_ms() - t0));
     set_source_status(index, r.status == 401 || r.status == 403 ? 0 : 1,
                       r.status == 401 || r.status == 403 ? "auth" : "");
-    const char *type = r.content_type[0] ? r.content_type : "text/plain; charset=utf-8";
     if (r.status == 401 || r.status == 403) {
         http_result_free(&r);
         reply_error(req, 502, "auth");
@@ -1154,7 +995,7 @@ static void handle_vapix(FCGX_Request *req) {
         reply_error(req, 502, "http");
         return;
     }
-    reply_text(req, 200, type, r.body.data ? r.body.data : "");
+    reply_text(req, 200, rule.response_type, r.body.data ? r.body.data : "");
     http_result_free(&r);
 }
 
@@ -1422,6 +1263,8 @@ static void handle(FCGX_Request *req) {
         return;
     }
     if (ends_with(script, "/vapix.cgi")) {
+        /* Reads too: the call runs with the Hub's rights on the remote camera. */
+        if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }
         handle_vapix(req);
         return;
     }

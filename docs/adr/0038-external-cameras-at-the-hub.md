@@ -1,6 +1,6 @@
 # 0038 – External cameras through the Hub, with direct media streams
 
-- Status: accepted, NTP failure handling and camera discovery refined by 0039, NTP server list superseded by 0040
+- Status: accepted, NTP failure handling and camera discovery refined by 0039, NTP server list superseded by 0040, proxy allow-list refined by 0042
 - Date: 2026-12-18
 
 ## Context
