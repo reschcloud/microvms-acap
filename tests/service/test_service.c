@@ -109,6 +109,14 @@ static void test_unreadable_store(void) {
     CHECK(!markers_unread);
 }
 
+static void test_delete_with_markers(void) {
+    EXPECT("bookmarks-edit.cgi", "POST", "", "operator", "op=create&source=" ID "&channel=1&time=1790000000000&text=x", 1, 200, ID);
+    EXPECT("sources-edit.cgi", "POST", "", "admin", "op=delete&markers=1&id=" ID, 1, 200, "\"ok\"");
+    char *list = call("bookmarks.cgi", "GET", "", "viewer", NULL, 0);
+    CHECK(!strstr(list, ID) && strstr(list, "\"local\""));
+    free(list);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     char command[512];
@@ -138,6 +146,7 @@ int main(int argc, char **argv) {
     test_proxy();
     test_transfers();
     test_unreadable_store();
+    test_delete_with_markers();
 
     close(in[1]);   /* ends the mock camera */
     waitpid(pid, NULL, 0);

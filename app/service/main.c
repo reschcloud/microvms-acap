@@ -954,6 +954,12 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         memset(&cam_status[SOURCES_MAX - 1], 0, sizeof cam_status[0]);
         cam_status[SOURCES_MAX - 1].online = -1;
         if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+        char with_markers[4];
+        if (form_get(body, "markers", with_markers, sizeof with_markers) == 1 && !strcmp(with_markers, "1")) {
+            size_t removed = markers_ready() ? store_remove_source(&markers, id) : 0;
+            if (removed && persist() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+            syslog(LOG_INFO, "source delete id=%s: removed %zu markers", id, removed);
+        }
         reply(req, 200, "{\"ok\":true}\n");
         return;
     }

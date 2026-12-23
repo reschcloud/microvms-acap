@@ -90,6 +90,7 @@
     sourceProfiles: new Map(),   // source id -> stream profiles
     sourceLadders: new Map(),    // source id -> resolution ladder
     wsSchemes: new Map(),        // source id -> WebSocket scheme that delivered a picture
+    streaming: false,            // the first streams were started
     localRole: { admin: false, operator: false, viewer: true },
   };
 
@@ -200,11 +201,13 @@
   const CAP_AUDIO = 1 << 4;
   const CAP_PTZ = 1 << 3;
 
+  /** null for a source the hub no longer has: its markers belong to no channel. */
   function channelId(sourceId, camera) {
     if (!sourceId || sourceId === 'local') return Number(camera);
     const index = state.sources.findIndex((src) => src.id === sourceId);
-    const src = index >= 0 ? state.sources[index] : null;
-    const slot = Number.isInteger(src?.slot) ? src.slot : Math.max(0, index);
+    if (index < 0) return null;
+    const src = state.sources[index];
+    const slot = Number.isInteger(src.slot) ? src.slot : index;
     return EXT_CHANNEL_BASE + slot * EXT_CHANNEL_STRIDE + Number(camera);
   }
 
@@ -617,6 +620,7 @@
       tile.el.classList.toggle('hidden', !visible);
       tile.el.classList.toggle('zoom-hidden', zoomed && tile.id !== state.zoomTile);
       if (!visible) continue;
+      const before = tile.channel;
       if (!tile.channelTouched) {
         const next = state.channels[tile.id] ? state.channels[tile.id].camera : null;
         if (next !== tile.channel) {
@@ -626,6 +630,17 @@
       } else if (tile.channel != null && !state.channels.some((c) => c.camera === tile.channel)) {
         tile.channel = null;
         tile.channelTouched = false;
+      }
+      // Another channel, or another camera behind a reused channel number: the old
+      // picture must not stay under the new name.
+      if (tile.pipeline && (tile.channel !== before || sourceOfChannel(tile.channel) !== tile.streamSource)) {
+        tile.intent?.abort();
+        clearTileVideo(tile);
+      }
+      if (tile.channel == null && before != null) {
+        tile.mode = 'paused';
+        tile.rec = null;
+        setStreamStatus(tile, 'idle', t('tile.empty'));
       }
     }
 
@@ -643,6 +658,25 @@
     updateAllTileUi();
     updateModeUi(activeTile());
     resizeCanvas();
+  }
+
+  /**
+   * Runs a change that may give tiles other channels. Tiles that keep their channel
+   * keep their stream (no reconnect, no jump); the others join the shared time.
+   */
+  function keepStreams(change) {
+    const shared = sharedTime(activeTile());
+    const before = new Map(state.tiles.map((tile) => [tile, { channel: tile.channel, pipeline: tile.pipeline, mode: tile.mode }]));
+    change();
+    const tiles = visibleTiles();
+    const fresh = tiles.filter((tile) => {
+      const was = before.get(tile);
+      const kept = was.channel === tile.channel && was.mode === tile.mode && tile.pendingSeek == null
+        && (tile.pipeline ? tile.pipeline === was.pipeline : tile.mode === 'paused' || tile.retryNow);
+      return !kept;
+    });
+    if (fresh.length === tiles.length) restoreSharedTime(shared);
+    else fresh.forEach((tile) => restoreTile(tile, shared));
   }
 
   // ------------------------------------------------------------ Stream profiles
@@ -739,9 +773,14 @@
     return css * (window.devicePixelRatio || 1);
   }
 
+  /** Resolutions of the camera behind a tile. */
+  function ladderOf(tile) {
+    const source = tile.channel == null ? 'local' : sourceOfChannel(tile.channel);
+    return (source === 'local' ? state.resolutionLadder : state.sourceLadders.get(source)) || [];
+  }
+
   /** The smallest rung that fills `need` device pixels (10 % upscaling is fine). */
-  function rungFor(need) {
-    const ladder = state.resolutionLadder || [];
+  function rungFor(need, ladder = state.resolutionLadder) {
     if (!ladder.length) return null;
     if (!(need > 0)) return [...ladder].reverse().find((r) => r.w <= 1920) || ladder[0];
     return ladder.find((r) => r.w >= need * 0.9) || ladder[ladder.length - 1];
@@ -749,7 +788,7 @@
 
   function autoResolution(tile) {
     if (!isAutoStream(tile) || tile.autoFallback) return null;
-    return rungFor(tilePixelWidth(tile));
+    return rungFor(tilePixelWidth(tile), ladderOf(tile));
   }
 
   /** What a live request of this tile asks for: auto resolution, or profile plus manual resolution. */
@@ -768,8 +807,8 @@
       if (tile.resNeed !== need) { tile.resNeed = need; tile.resNeedSince = now; continue; }
       if (now - tile.resNeedSince < RES_STABLE_MS) continue;
       const current = Number(streamed.res.split('x')[0]);
-      const up = rungFor(need);
-      const down = rungFor(need * RES_DOWN_MARGIN);
+      const up = rungFor(need, ladderOf(tile));
+      const down = rungFor(need * RES_DOWN_MARGIN, ladderOf(tile));
       const target = up && up.w > current ? up : (down && down.w < current ? down : null);
       if (target && resText(target) !== streamed.res) goLive(true, tile);
     }
@@ -1127,7 +1166,7 @@
     }));
 
     state.channels = channels;
-    applyLayout();
+    if (state.streaming) keepStreams(applyLayout); else applyLayout();
     const saved = parseInt(store.get('channel'), 10);
     const wanted = channels.some((c) => c.camera === saved) ? saved : channels[0].camera;
     const target = state.tiles.find((tile) => tile.visible && tile.channel === wanted);
@@ -1575,6 +1614,7 @@
     const requestedAudio = parameters.includes('audio=1');
     const sourceInfo = channelInfo(tile.channel);
     const external = sourceById(sourceInfo.source);
+    tile.streamSource = sourceInfo.source;
     const logStream = (event, detail = '') => {
       if (!external) return;
       if (event === 'stream-fail') {
@@ -1631,7 +1671,7 @@
         if (tile.mode === 'live') goLive(false, tile);
         else if (tile.mode === 'playback') playAt(lastWall, { tile, reuseManual: true });
       } else if (tile.mode === 'live' && tile.pendingSeek == null && !tile.autoFallback
-        && (rejected || hadData) && isAutoStream(tile) && (state.resolutionLadder?.length || autoProfileName())) {
+        && (rejected || hadData) && isAutoStream(tile) && (ladderOf(tile).length || autoProfileName(sourceInfo.source))) {
         // Refused or not playable (not just unreachable): retry once with the camera default.
         tile.autoFallback = true;
         goLive(false, tile);
@@ -4682,9 +4722,10 @@
       remove.className = 'pill';
       remove.textContent = t('sources.remove');
       remove.addEventListener('click', () => {
-        if (window.confirm?.(t('sources.confirmRemove', { name: src.name }))) {
-          sourceEdit({ op: 'delete', id: src.id }, 'sources.removed');
-        }
+        if (!window.confirm?.(t('sources.confirmRemove', { name: src.name }))) return;
+        const n = state.markers.filter((m) => m.source === src.id && !m.draft).length;
+        const markers = n > 0 && window.confirm?.(t('sources.confirmMarkers', { n, name: src.name }));
+        sourceEdit({ op: 'delete', id: src.id, ...(markers ? { markers: '1' } : {}) }, 'sources.removed');
       });
       const open = document.createElement('button');
       open.type = 'button';
@@ -4919,21 +4960,9 @@
     // The current layout again: nothing to do (no reconnect, no lost pause).
     if (String(value) === String(state.layout) && state.zoomTile == null) return;
     state.zoomTile = null;
-    const shared = sharedTime(activeTile());
-    // Tiles that keep their channel keep their stream: no reconnect, no jump.
-    const before = new Map(state.tiles.map((tile) => [tile, { channel: tile.channel, pipeline: tile.pipeline, mode: tile.mode }]));
     state.layout = value;
     store.set('layout', state.layout);
-    applyLayout();
-    const tiles = visibleTiles();
-    const fresh = tiles.filter((tile) => {
-      const was = before.get(tile);
-      const kept = was.channel === tile.channel && was.mode === tile.mode && tile.pendingSeek == null
-        && ((tile.pipeline && tile.pipeline === was.pipeline) || tile.mode === 'paused');
-      return !kept;
-    });
-    if (fresh.length === tiles.length) restoreSharedTime(shared);
-    else fresh.forEach((tile) => restoreTile(tile, shared));
+    keepStreams(applyLayout);
     refreshRecordings();
     refreshActiveRecording();
   }
@@ -5466,6 +5495,7 @@
       }
     }
     document.dispatchEvent(new CustomEvent('microvms:channel', { detail: { channel: state.active == null ? null : activeTile().channel, previous: null } }));
+    state.streaming = true;
     if (!activeTile().intent) goLiveAll();
     await loadRecordingSources();
     refreshRecordings();

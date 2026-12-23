@@ -283,6 +283,18 @@ size_t store_prune_source(store *s, const char *source, int channel, int64_t bef
     return removed;
 }
 
+size_t store_remove_source(store *s, const char *source) {
+    size_t kept = 0;
+    for (size_t i = 0; i < s->count; i++) {
+        if (!strcmp(s->items[i].source, source)) continue;
+        if (kept != i) s->items[kept] = s->items[i];
+        kept++;
+    }
+    size_t removed = s->count - kept;
+    s->count = kept;
+    return removed;
+}
+
 size_t store_prune(store *s, int channel, int64_t before) {
     return store_prune_source(s, "local", channel, before);
 }

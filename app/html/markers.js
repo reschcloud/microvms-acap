@@ -28,8 +28,9 @@
   function channelInfo(channel) {
     return ui()?.channelInfo?.(channel) || { source: 'local', camera: Number(channel) || 1 };
   }
+  /** null: the marker's camera is no longer connected to the hub. */
   function globalChannel(source, camera) {
-    return ui()?.channelId?.(source || 'local', camera) ?? camera;
+    return ui()?.channelId ? ui().channelId(source || 'local', camera) : camera;
   }
   function sourceFetch(source, url, opts) {
     if (ui()?.sourceFetch) return ui().sourceFetch(source, url, opts);
@@ -128,7 +129,7 @@
   }
 
   function label(m) {
-    const name = ui()?.channelName?.(m.channel) || '';
+    const name = m.channel == null ? t('marker.sourceGone') : ui()?.channelName?.(m.channel) || '';
     return `${ui()?.fmtDateTime?.(m.time) || new Date(m.time).toLocaleString()} · ${name}`;
   }
 
@@ -481,6 +482,9 @@
   $('markerRecord')?.addEventListener('change', (ev) => writeRecordingSetting(Number(ev.target.value) || 0));
   $('markerRecordSource')?.addEventListener('change', (ev) => readRecordingSetting(ev.target.value || 'local'));
   document.addEventListener('microvms:sources', () => {
+    // Channel numbers follow the sources: assign the markers again.
+    markers.list = markers.list.map((m) => normalizeMarker({ ...m, channel: m.realChannel }));
+    render();
     renderRecordSources();
     readRecordingSetting();
   });

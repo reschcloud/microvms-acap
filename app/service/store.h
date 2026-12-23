@@ -84,6 +84,8 @@ int store_delete(store *s, const char *id);
 /* Removes markers of `channel` that lie before `before`. Returns the number removed. */
 size_t store_prune(store *s, int channel, int64_t before);
 size_t store_prune_source(store *s, const char *source, int channel, int64_t before);
+/* Removes every marker of a source that left the Hub. Returns the number removed. */
+size_t store_remove_source(store *s, const char *source);
 int store_source_valid(const char *source);
 
 marker *store_find(store *s, const char *id);

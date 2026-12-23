@@ -3016,6 +3016,71 @@ test('an external source adds its channels and streams directly to the camera', 
     && u.searchParams.get('url').startsWith('/axis-cgi/param.cgi')));
 });
 
+/** Hub sources and their proxied camera answers; `list` may change during a test. */
+function hubRoute(list, extra = () => undefined) {
+  return (url, opts) => {
+    const own = extra(url, opts);
+    if (own !== undefined) return own;
+    if (url.pathname.endsWith('/usergroup.cgi')) return 'someone\nadmin';
+    if (url.pathname.endsWith('/sources.cgi')) return JSON.stringify({ sources: list() });
+    if (url.pathname.endsWith('/sources-edit.cgi')) return JSON.stringify({ ok: true });
+    if (url.pathname.endsWith('/vapix.cgi')) {
+      const remote = new URL(url.searchParams.get('url'), 'https://camera.invalid');
+      const src = list().find((s) => s.id === url.searchParams.get('source'));
+      const group = remote.searchParams.get('group');
+      if (group === 'Image') return `root.Image.I0.Name=${src.name}`;
+      if (group === 'Properties.Image.NbrOfViews') return 'root.Properties.Image.NbrOfViews=1';
+      if (group === 'Properties.Image.Resolution') return `root.Properties.Image.Resolution=${src.resolutions || ''}`;
+    }
+  };
+}
+const hubSource = (n, more = {}) => ({
+  id: `s_${String(n).padStart(16, '0')}`, name: `Kamera ${n}`, url: `https://192.0.2.${n}`, slot: n - 1,
+  channels: 1, capabilities: 31, online: true, ntpConfigured: true, ...more,
+});
+
+test('removing a source never leaves its picture under another name', async () => {
+  let list = [hubSource(1), hubSource(2)];
+  const app = await browser({ route: hubRoute(() => list) });
+  for (let i = 0; i < 6; i++) await tick();
+  const [local, one, two] = app.state.tiles;
+  assert.deepEqual([local.channel, one.channel, two.channel], [1, 10001, 11001]);
+  const kept = local.pipeline;
+  const old = one.pipeline;
+  assert.match(old.opts.ws.uri, /192\.0\.2\.1\//);
+
+  list = [hubSource(2)];
+  const remove = app.element('sourcesList').options[0].options.at(-1);
+  remove.events.click();
+  for (let i = 0; i < 10; i++) await tick();
+  assert.equal(one.channel, 11001);
+  assert.notEqual(one.pipeline, old);
+  assert.match(one.pipeline.opts.ws.uri, /192\.0\.2\.2\//, 'the picture belongs to the name');
+  assert.equal(two.pipeline, null, 'an emptied tile shows nothing');
+  assert.equal(local.pipeline, kept, 'other tiles keep their stream');
+  assert.equal(app.win.MicroVms.channelId('s_0000000000000001', 1), null, 'a removed source has no channel');
+
+  // The next camera reuses the slot, so the channel number stays the same.
+  list = [hubSource(9, { slot: 1 })];
+  const before = one.pipeline;
+  await app.win.MicroVms.reloadSources();
+  assert.equal(one.channel, 11001);
+  assert.notEqual(one.pipeline, before);
+  assert.match(one.pipeline.opts.ws.uri, /192\.0\.2\.9\//);
+});
+
+test('an external tile asks for resolutions of its own camera', async () => {
+  const app = await browser({ route: hubRoute(() => [hubSource(1, { resolutions: '1600x1200,800x600' })], (url) => {
+    if (url.pathname === '/axis-cgi/param.cgi' && url.searchParams.get('group') === 'Properties.Image.Resolution') {
+      return 'root.Properties.Image.Resolution=1920x1080,1280x720,640x360';
+    }
+  }) });
+  for (let i = 0; i < 6; i++) await tick();
+  const res = (tile) => tile.pipeline.parameters.find((p) => p.startsWith('resolution='));
+  assert.equal(res(app.state.tiles[0]), 'resolution=1280x720');
+  assert.equal(res(app.state.tiles[1]), 'resolution=800x600');
+});
+
 test('adding a source prepends https and keeps inputs after an error', async () => {
   let posted = null;
   const app = await browser({ route: (url, opts) => {
