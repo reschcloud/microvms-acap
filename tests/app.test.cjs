@@ -3263,6 +3263,150 @@ test('an added camera can be renamed inline', async () => {
   assert.equal(app.element('sourcesList').options[0].options[0].options[0].textContent, 'Einfahrt');
 });
 
+// --- PTZ (ptz.js, ADR 0016/0029) ---------------------------------------------
+
+/** Runs ptz.js for tile 0 on channel 1; `reply(params)` answers every ptz.cgi call. */
+async function ptzApp(reply = () => undefined, { tiles = [{ index: 0, channel: 1, visible: true }] } = {}) {
+  const nodes = new Map(), calls = [], toasts = [], frames = [];
+  const listeners = {};
+  let clock = 1000;
+  let pads = [];
+  const on = (type, fn) => { (listeners[type] ||= []).push(fn); };
+  const element = (id) => {
+    if (!nodes.has(id)) {
+      const classes = new Set();
+      nodes.set(id, {
+        id, value: '50', textContent: '', innerHTML: '', dataset: {}, style: {}, events: {}, checked: true,
+        classList: {
+          add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c),
+          toggle: (c, want) => (want ? classes.add(c) : classes.delete(c)),
+        },
+        addEventListener(type, fn) { this.events[type] = fn; },
+        setAttribute() {}, appendChild() {}, contains: () => false, setPointerCapture() {},
+        getBoundingClientRect: () => ({ top: 100, height: 100 }),
+        get parentElement() { return element(`${id}Parent`); },
+      });
+    }
+    return nodes.get(id);
+  };
+  const context = {
+    document: { getElementById: element, querySelectorAll: () => [], addEventListener: on, createElement: () => element(Symbol('new')), activeElement: null },
+    addEventListener: on,
+    // A held key re-arms its timers for ever; they must not keep the test run alive.
+    URLSearchParams, AbortController, AbortSignal, setTimeout: (fn, ms) => setTimeout(fn, ms).unref(), clearTimeout, setInterval: () => 1, clearInterval() {},
+    performance: { now: () => clock }, requestAnimationFrame: (fn) => { if (fn.name === 'padLoop') frames.push(fn); return 1; },
+    navigator: { getGamepads: () => pads },
+    I18N: { t: (key, vars) => key + (vars ? ` ${JSON.stringify(vars)}` : '') },
+    fetch: async () => ({ ok: true, text: async () => 'someone\nptz' }),
+    MicroVms: {
+      mode: () => 'live', tiles: () => tiles, videos: () => [element('video')], toast: (msg) => toasts.push(msg),
+      channelInfo: (camera) => ({ source: camera > 9999 ? 's_1' : 'local', camera: camera % 10000 }),
+      sourceFetch: async (source, url, opts = {}) => {
+        const params = Object.fromEntries(new URL(url, 'https://camera.invalid').searchParams);
+        calls.push({ ...params, source, opts });
+        const body = await reply(params, opts, source);
+        if (body?.ok === false) return body;
+        return { ok: true, status: 200, text: async () => body ?? (params.info ? 'continuouspantiltmove=\ncontinuouszoommove=\n' : '') };
+      },
+    },
+  };
+  context.window = context;
+  vm.runInNewContext(readFileSync(require.resolve('../app/html/ptz.js'), 'utf8'), context);
+  await sleep(5);
+  const fire = (type, ev = {}) => (listeners[type] || []).forEach((fn) => fn({ preventDefault() {}, ...ev }));
+  return {
+    element, calls, toasts, fire,
+    moves: () => calls.map((c) => c.continuouspantiltmove).filter(Boolean),
+    arm: async () => { element('tilePtz').events.click({ stopPropagation() {} }); await sleep(5); calls.length = 0; },
+    /** One animation frame of the joystick loop, `ms` after the last one. */
+    stick(x, y, ms) {
+      clock += ms;
+      pads = [{ connected: true, axes: [x, y, 0], mapping: '' }];
+      if (!frames.length) fire('gamepadconnected');
+      frames.shift()?.();
+    },
+  };
+}
+const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+test('a slow camera gets the newest PTZ move and the stop, not a backlog', async () => {
+  let release;
+  const app = await ptzApp((p) => (p.continuouspantiltmove === '50,0' ? new Promise((resolve) => { release = resolve; }) : undefined));
+  await app.arm();
+  app.fire('keydown', { code: 'KeyD' });
+  app.fire('keydown', { code: 'KeyW' });
+  app.fire('keyup', { code: 'KeyD' });
+  await sleep(5);
+  assert.deepEqual(app.moves(), ['50,0'], 'one request at a time');
+  release('');
+  await sleep(5);
+  assert.deepEqual(app.moves(), ['50,0', '0,50'], 'only the newest move follows');
+  app.fire('keyup', { code: 'KeyW' });
+  await sleep(5);
+  assert.deepEqual(app.moves(), ['50,0', '0,50', '0,0']);
+});
+
+test('a PTZ stop is repeated until the camera takes it and overtakes a stuck move', async () => {
+  let fail = 2;
+  const app = await ptzApp((p) => (p.continuouspantiltmove === '0,0' && fail-- > 0 ? bad(502) : undefined));
+  await app.arm();
+  app.fire('keydown', { code: 'KeyD' });
+  app.fire('keyup', { code: 'KeyD' });
+  await sleep(900);
+  assert.deepEqual(app.moves(), ['50,0', '0,0', '0,0', '0,0']);
+  assert.equal(app.toasts.length, 0);
+
+  const stuck = await ptzApp((p, opts) => (p.continuouspantiltmove === '50,0' ? new Promise((resolve, reject) => {
+    opts.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+  }) : undefined));
+  await stuck.arm();
+  stuck.fire('keydown', { code: 'KeyD' });
+  stuck.fire('keyup', { code: 'KeyD' });
+  await sleep(1600);
+  assert.deepEqual(stuck.moves(), ['50,0', '0,0', '0,0'], 'sent twice: the move may still arrive');
+});
+
+test('leaving the page stops the camera with a request that outlives it', async () => {
+  const app = await ptzApp((p) => (p.continuouspantiltmove === '50,0' ? new Promise(() => {}) : undefined));
+  await app.arm();
+  app.fire('keydown', { code: 'KeyD' });
+  app.fire('pagehide');
+  const stop = app.calls.find((c) => c.continuouspantiltmove === '0,0');
+  assert.equal(stop?.opts.keepalive, true);
+});
+
+test('a joystick change within the pause or in small steps still reaches the camera', async () => {
+  const app = await ptzApp();
+  await app.arm();
+  app.stick(0.5, 0, 200);
+  app.stick(1, 0, 20);                 // within the 90 ms pause
+  await sleep(1);
+  assert.equal(app.moves().at(-1), '18,0');
+  app.stick(1, 0, 80);                 // the stick rests there; the change goes out now
+  await sleep(1);
+  assert.equal(app.moves().at(-1), '50,0');
+  for (let i = 1; i <= 5; i++) { app.stick(1 - i * 0.03, 0, 95); await sleep(1); }
+  assert.notEqual(app.moves().at(-1), '50,0', 'slow drift');
+  app.stick(0, 0, 10);
+  await sleep(1);
+  assert.equal(app.moves().at(-1), '0,0');
+});
+
+test('a dead camera neither delays the PTZ buttons of the others nor is asked every time', async () => {
+  const tiles = [{ index: 0, channel: 10001, visible: true }, { index: 1, channel: 1, visible: true }];
+  let answer;
+  const app = await ptzApp((p, opts, source) => (source === 's_1' ? new Promise((resolve) => { answer = resolve; }) : undefined), { tiles });
+  assert.equal(app.element('tilePtz2').classList.contains('hidden'), false);
+  assert.ok(app.calls.some((c) => c.source === 's_1'));
+  answer(bad(400));
+  await sleep(5);
+  assert.equal(app.element('tilePtz').classList.contains('hidden'), true);
+  app.calls.length = 0;
+  app.fire('microvms:tiles');
+  await sleep(5);
+  assert.equal(app.calls.length, 0);
+});
+
 // --- Markers (markers.js, ADR 0034/0035) -------------------------------------
 
 /** Tiny XML tree for the SOAP responses markers.js reads. */

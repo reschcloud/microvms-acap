@@ -4,9 +4,8 @@
  * SPDX-License-Identifier: EUPL-1.2
  *
  * A tile shows its PTZ button (in the tab with snapshot and sound) only if
- *   1. the device supports PTZ (Properties.PTZ.PTZ=yes),
- *   2. the logged-in user may control PTZ (group "ptz" or admin), and
- *   3. the tile's channel offers PTZ commands (ptz.cgi?info=1&camera=N).
+ *   1. the logged-in user may control PTZ (group "ptz" or admin), and
+ *   2. the tile's channel offers PTZ commands (ptz.cgi?info=1&camera=N).
  * Clicking the button arms PTZ on that tile (the button stays yellow) and opens
  * the card above its tab. Keys, the wheel and a USB joystick steer the armed
  * tile even without the card; a click into the picture and the frame drag
@@ -44,7 +43,7 @@
     applySeq: 0,
     session: null,          // tile index whose camera the controls steer
     openTile: null,         // tile index whose tab holds the open card
-    cache: new Map(),       // camera -> Promise<Set> of its PTZ commands
+    cache: new Map(),       // camera -> { query: Promise<Set> of its PTZ commands, until }
     tilesSeq: 0,
   };
 
@@ -71,34 +70,94 @@
     return fetch(url, { credentials: credentials(), cache: 'no-store', ...opts });
   }
 
-  async function ptzRequest(params, camera = ptz.camera) {
+  async function ptzRequest(params, camera = ptz.camera, opts = {}) {
     const info = channelSource(camera);
     const p = new URLSearchParams(Object.assign({ camera: String(info.camera || 1) }, params));
-    const res = await sourceFetch(info.source, `/axis-cgi/com/ptz.cgi?${p}`, {});
+    const res = await sourceFetch(info.source, `/axis-cgi/com/ptz.cgi?${p}`, opts);
     const text = res.status === 204 ? '' : await res.text();
     if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     if (/^\s*Error/i.test(text)) throw new Error(text.trim());
     return text;
   }
 
-  function send(params, { force = false, camera = ptz.camera } = {}) {
-    if ((!ptz.enabled && !force) || (!ptz.live && !force)) return Promise.resolve();
-    // A stop on release is not input; only a real command lights the tile icon.
-    if (params.continuouspantiltmove !== '0,0' && params.continuouszoommove !== '0') touchTile();
-    return ptzRequest(params, camera).catch((e) => ui() && ui().toast(t('ptz.error', { msg: e.message }), true));
+  /** One-shot commands (home, preset, click, frame). */
+  function send(params) {
+    if (!ptz.enabled || !ptz.live) return Promise.resolve();
+    touchTile();
+    return ptzRequest(params).catch(report);
+  }
+
+  const report = (e) => ui() && ui().toast(t('ptz.error', { msg: e.message }), true);
+
+  // Continuous moves: one request at a time per camera, and only the newest command
+  // per axis waits. A slow camera so never works off a backlog of outdated moves,
+  // and a stop cannot be overtaken by the move it ends.
+  const AXES = { pan: ['continuouspantiltmove', '0,0'], zoom: ['continuouszoommove', '0'] };
+  const MOVE_TIMEOUT_MS = 5000;
+  const STOP_WAIT_MS = 1000;         // a stop waits this long for the move before it
+  const STOP_TRIES = 4;
+  const STOP_RETRY_MS = 300;
+  const lanes = new Map();           // camera -> { waiting, running, unsure }
+
+  function laneOf(camera) {
+    if (!lanes.has(camera)) lanes.set(camera, { waiting: new Map(), running: null, unsure: false });
+    return lanes.get(camera);
+  }
+
+  function drive(axis, value, camera = ptz.camera) {
+    const stop = value === AXES[axis][1];
+    if (!stop) {
+      if (!ptz.enabled || !ptz.live) return;
+      touchTile();
+    }
+    const lane = laneOf(camera);
+    lane.waiting.set(axis, { value, stop, tries: 0 });
+    if (stop && lane.running && !lane.running.stop) {
+      const { abort } = lane.running;
+      setTimeout(() => abort.abort(), STOP_WAIT_MS);
+    }
+    if (!lane.running) pump(lane, camera);
+  }
+
+  async function pump(lane, camera) {
+    while (lane.waiting.size) {
+      // Stops first: a camera that is to halt does not wait for the other axis.
+      const [axis, command] = [...lane.waiting].find(([, c]) => c.stop) || [...lane.waiting][0];
+      lane.waiting.delete(axis);
+      const abort = new AbortController();
+      lane.running = { stop: command.stop, abort };
+      const timer = setTimeout(() => abort.abort(), MOVE_TIMEOUT_MS);
+      let error = null;
+      try {
+        await ptzRequest({ [AXES[axis][0]]: command.value }, camera, { signal: abort.signal, keepalive: command.stop });
+      } catch (e) { error = e; }
+      clearTimeout(timer);
+      // A move given up here may still reach the camera: its stop is sent twice.
+      if (!command.stop) lane.unsure = Boolean(error);
+      const again = error ? ++command.tries < STOP_TRIES : lane.unsure;
+      if (command.stop && !error) lane.unsure = false;
+      if (command.stop && again && !lane.waiting.has(axis)) {
+        await new Promise((resolve) => { setTimeout(resolve, STOP_RETRY_MS); });
+        if (!lane.waiting.has(axis)) lane.waiting.set(axis, command);
+      } else if (error && (command.stop || error.name !== 'AbortError')) report(error);
+    }
+    lane.running = null;
+  }
+
+  /** The page goes away: nothing queued runs any more, so every stop leaves right now. */
+  function stopNow() {
+    stopAll();
+    for (const [camera, lane] of lanes) {
+      if (!lane.running && !lane.waiting.size) continue;
+      for (const [axis, [command, stop]] of Object.entries(AXES)) {
+        const next = lane.waiting.get(axis);
+        if (next && !next.stop) lane.waiting.delete(axis);
+        if (next || (lane.running && !lane.running.stop)) ptzRequest({ [command]: stop }, camera, { keepalive: true }).catch(() => {});
+      }
+    }
   }
 
   // ------------------------------------------------------------ Rights
-
-  async function deviceHasPtz() {
-    if ((ui()?.sources?.() || []).some((src) => (src.capabilities || 0) & (1 << 3))) return true;
-    try {
-      const res = await fetch('/axis-cgi/param.cgi?action=list&group=Properties.PTZ.PTZ',
-        { credentials: credentials(), cache: 'no-store' });
-      if (!res.ok) return false;
-      return /Properties\.PTZ\.PTZ=yes/i.test(await res.text());
-    } catch (e) { return false; }
-  }
 
   /** Groups of the logged-in user, e.g. "root\nadmin operator viewer ptz". null = unknown. */
   async function userGroups() {
@@ -123,24 +182,35 @@
   /** Commands available on a channel; empty set = no PTZ on this channel. */
   async function channelCommands(camera) {
     const cmds = new Set();
-    try {
-      const text = await ptzRequest({ info: '1' }, camera);
-      text.split(/\r?\n/).forEach((l) => {
-        const m = l.trim().match(/^([a-z]+)/i);
-        if (m) cmds.add(m[1].toLowerCase());
-      });
-    } catch (e) { /* error -> no PTZ on this channel */ }
+    const text = await ptzRequest({ info: '1' }, camera, { background: true, signal: AbortSignal.timeout?.(12000) });
+    text.split(/\r?\n/).forEach((l) => {
+      const m = l.trim().match(/^([a-z]+)/i);
+      if (m) cmds.add(m[1].toLowerCase());
+    });
     return cmds;
   }
 
-  /** Asked once per channel; a failed query is not cached. */
+  // "No PTZ" holds for a minute, so an offline camera does not cost a timeout per
+  // layout change. One that could not be asked is asked again then.
+  const NO_PTZ_MS = 60 * 1000;
+  let askAgain = null;
+
+  /** Asked once per channel; only a list of commands is kept for good. */
   function commandsOf(camera) {
-    if (!ptz.cache.has(camera)) {
-      const query = channelCommands(camera);
-      ptz.cache.set(camera, query);
-      query.then((cmds) => { if (!cmds.size) ptz.cache.delete(camera); });
-    }
-    return ptz.cache.get(camera);
+    const known = ptz.cache.get(camera);
+    if (known && Date.now() < known.until) return known.query;
+    const entry = { until: Infinity };
+    entry.query = channelCommands(camera).catch((e) => {
+      if (askAgain == null && !(e.status >= 400 && e.status < 500) && !/^Error/i.test(e.message)) {
+        askAgain = setTimeout(() => { askAgain = null; refreshButtons(); }, NO_PTZ_MS + 1000);
+      }
+      return new Set();
+    }).then((cmds) => {
+      if (!cmds.size) entry.until = Date.now() + NO_PTZ_MS;
+      return cmds;
+    });
+    ptz.cache.set(camera, entry);
+    return entry.query;
   }
 
   const supports = (cmd) => ptz.commands.has(cmd);
@@ -190,24 +260,24 @@
     const scale = len > 1 ? 1 / len : 1;   // a diagonal keeps the same speed
     moving.pan = true;
     touchIndicator(dx, dy);
-    send({ continuouspantiltmove: `${Math.round(dx * scale * s)},${Math.round(dy * scale * s)}` });
+    drive('pan', `${Math.round(dx * scale * s)},${Math.round(dy * scale * s)}`);
   }
   function startZoom(dir) {
     moving.zoom = true;
     touchIndicator(0, 0, Math.sign(dir));
-    send({ continuouszoommove: String(Math.round(dir * speed())) });
+    drive('zoom', String(Math.round(dir * speed())));
   }
   /** Always sends the stop, even when PTZ was just disabled (mode/channel change). */
   function stopPan() {
     if (!moving.pan) return;
     moving.pan = false;
-    send({ continuouspantiltmove: '0,0' }, { force: true });
+    drive('pan', '0,0');
     armIndicators();                 // the 500 ms tail starts when the input ends
   }
   function stopZoom() {
     if (!moving.zoom) return;
     moving.zoom = false;
-    send({ continuouszoommove: '0' }, { force: true });
+    drive('zoom', '0');
     armIndicators();
   }
   function stopAll() {
@@ -477,15 +547,17 @@
     const seq = ++ptz.tilesSeq;
     const tiles = (ui() && ui().tiles && ui().tiles()) || [];
     const allowed = await ptz.allowed;
-    for (const tile of tiles) {
+    // Side by side: a camera that does not answer must not hold up the others.
+    await Promise.all(tiles.map(async (tile) => {
       const btn = tileEl(tile.index, 'tilePtz');
-      if (!btn) continue;
-      const show = allowed && tile.visible && tile.channel != null && usable(await commandsOf(tile.channel));
+      if (!btn) return;
+      const { channel } = tile;
+      const show = allowed && tile.visible && channel != null && usable(await commandsOf(channel));
       if (seq !== ptz.tilesSeq) return;
       btn.classList.toggle('hidden', !show);
       // A tile that cannot steer cannot hold the session either.
       if (!show && ptz.session === tile.index) endSession();
-    }
+    }));
     if (seq !== ptz.tilesSeq) return;
     syncSession();
   }
@@ -577,7 +649,7 @@
   // ------------------------------------------------------------ Joystick
 
   const PAD_DEAD = 0.22;
-  const pad = { x: 0, y: 0, z: 0, frame: null, ignore: false, sent: 0 };
+  const pad = { x: 0, y: 0, z: 0, frame: null, ignore: false, pan: null, panAt: 0, zoom: 0, zoomAt: 0 };
 
   /** Axis TU9002: x, y, twist. Standard pads: left stick pans, right stick Y zooms. */
   function padAxes(gamepad) {
@@ -595,21 +667,27 @@
     if (!connected) { pad.x = pad.y = pad.z = 0; stopPan(); stopZoom(); return; }
     const raw = padAxes(connected);
     const next = { x: padDead(raw.x), y: -padDead(raw.y), z: padDead(raw.z) };
-    const moved = Math.abs(next.x - pad.x) > 0.06 || Math.abs(next.y - pad.y) > 0.06;
-    const turned = Math.abs(next.z - pad.z) > 0.1;
     pad.x = next.x; pad.y = next.y; pad.z = next.z;
     pad.frame = requestAnimationFrame(padLoop);
     // The help dialog is modal; closing it needs the stick at rest, like after a blur.
     if (modalOpen()) { pad.ignore = true; stopPan(); stopZoom(); return; }
     // After a blur the stick has to come back to rest before it steers again.
     if (pad.ignore) { if (!next.x && !next.y && !next.z) pad.ignore = false; return; }
-    // An analog stick would otherwise send up to 60 requests per second.
+    // An analog stick would otherwise send up to 60 requests per second. Compared with
+    // what was sent last, so a change within the pause or a slow drift is not lost.
     const now = performance.now();
-    const due = now - pad.sent > 90;
+    // At rest nothing is due; held, the command is refreshed like a held key.
+    const due = (at, changed) => now - at > (changed ? 90 : KEY_REPEAT_MS);
+    const moved = !moving.pan || !pad.pan || Math.hypot(next.x - pad.pan.x, next.y - pad.pan.y) > 0.06;
+    const turned = !moving.zoom || Math.sign(next.z) !== pad.zoom;
+    const pan = Boolean(next.x || next.y) && due(pad.panAt, moved);
+    const zoom = Boolean(next.z) && due(pad.zoomAt, turned);
     if (!next.x && !next.y) stopPan();
-    else if ((moved || !moving.pan) && due) { if (ptz.openTile != null) collapseCard(); pad.sent = now; startPanTilt(next.x, next.y); }
     if (!next.z) stopZoom();
-    else if ((turned || !moving.zoom) && due) { if (ptz.openTile != null) collapseCard(); pad.sent = now; startZoom(Math.sign(next.z)); }
+    if (!pan && !zoom) return;
+    if (ptz.openTile != null) collapseCard();
+    if (pan) { pad.panAt = now; pad.pan = { x: next.x, y: next.y }; startPanTilt(next.x, next.y); }
+    if (zoom) { pad.zoomAt = now; pad.zoom = Math.sign(next.z); startZoom(pad.zoom); }
   }
 
   function startPad() {
@@ -822,7 +900,7 @@
     };
     window.addEventListener('blur', halt);
     document.addEventListener('visibilitychange', () => { if (document.hidden) halt(); });
-    window.addEventListener('pagehide', stopAll);
+    window.addEventListener('pagehide', stopNow);
   }
 
   // Listeners first (synchronously), so no event from app.js is missed
