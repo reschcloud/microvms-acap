@@ -348,7 +348,7 @@ int discovery_mdns_parse(discovery_mdns_state *s, const unsigned char *buf, size
                 if (p + l > end) break;
                 const char *v = (const char *)buf + p;
                 for (unsigned j = 0; j + 3 < l; j++) {
-                    if (!strncasecmp(v + j, "macaddress=", 11)) {
+                    if (l - j > 11 && !strncasecmp(v + j, "macaddress=", 11)) {
                         char tmp[32];
                         size_t n = l - j - 11;
                         if (n >= sizeof tmp) n = sizeof tmp - 1;

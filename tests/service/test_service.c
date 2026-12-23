@@ -174,6 +174,40 @@ static void test_unreachable(void) {
     EXPECT("sources-edit.cgi", "POST", "", "admin", "op=delete&id=" OFF, 1, 200, "\"ok\"");
 }
 
+/* The whole way of adding a camera, and testing it again later. */
+static void test_create(void) {
+    char body[256], id[SOURCE_ID_LEN + 1];
+    snprintf(body, sizeof body, "op=create&name=Hof&url=%s/&root_user=root&root_password=example", base_url);
+    EXPECT("sources-edit.cgi", "POST", "", "admin", body, 1, 400, "duplicate");
+    /* Same camera under another name, so the check above does not see it. */
+    char *port = strrchr(base_url, ':');
+    snprintf(body, sizeof body, "op=create&name=Hof&url=http://localhost%s&root_user=root&root_password=example", port);
+    char *a = call("sources-edit.cgi", "POST", "", "admin", body, 1);
+    CHECK(status_of(a) == 200 && strstr(a, "\"channels\":3") && json_string_value(a, "id", id, sizeof id));
+    free(a);
+    source src;
+    CHECK(source_copy(id, &src) && strlen(src.username) == 14 && !strncmp(src.username, "microvms", 8));
+    CHECK(src.capabilities & SRC_CAP_PTZ);
+    char *accounts = fetch_param_value(&src, "Image.Accounts", NULL);
+    CHECK(accounts && !strcmp(accounts, src.username));
+    free(accounts);
+
+    lock_data();
+    sources_find(&cam_sources, id)->channels = 1;
+    unlock_data();
+    snprintf(body, sizeof body, "op=test&id=%s", id);
+    EXPECT("sources-edit.cgi", "POST", "", "admin", body, 1, 200, "\"channels\":3");
+    pthread_mutex_lock(&provision_lock);
+    EXPECT("sources-edit.cgi", "POST", "", "admin", body, 1, 503, "busy");
+    pthread_mutex_unlock(&provision_lock);
+    snprintf(body, sizeof body, "op=delete&id=%s", id);
+    EXPECT("sources-edit.cgi", "POST", "", "admin", body, 1, 200, "\"ok\"");
+    EXPECT("discover.cgi", "GET", "", "admin", NULL, 0, 403, "csrf");
+    CHECK(url_host_is("http://192.0.2.5:80/x", "192.0.2.5"));
+    CHECK(!url_host_is("http://192.0.2.5@192.0.2.9/x", "192.0.2.5"));
+    CHECK(!url_host_is("http://192.0.2.5:80@192.0.2.9/x", "192.0.2.5"));
+}
+
 /* A store that exists but cannot be read must never be replaced by an empty one. */
 static void test_unreadable_store(void) {
     CHECK(persist() == STORE_OK);
@@ -226,6 +260,7 @@ int main(int argc, char **argv) {
     test_connection_reuse();
     test_side_by_side();
     test_unreachable();
+    test_create();
     test_unreadable_store();
     test_delete_with_markers();
 

@@ -6,6 +6,7 @@
 
 #include <arpa/inet.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures;
@@ -66,6 +67,22 @@ static void test_ssdp_rootdesc(void) {
     CHECK(!strcmp(dev.serial, "ACCC8E123456"));
 }
 
+/* A TXT string that ends the packet in the middle of a known key. */
+static void test_txt_at_the_end(void) {
+    unsigned char pkt[256] = {0}, rdata[16];
+    put_u16(pkt + 6, 1);
+    rdata[0] = 10;
+    memcpy(rdata + 1, "macaddress", 10);
+    size_t len = 12 + put_rr(pkt + 12, "x._axis-video._tcp.local", 16, rdata, 11);
+    unsigned char *exact = malloc(len);      /* the sanitizer sees any read behind it */
+    memcpy(exact, pkt, len);
+    discovery_mdns_state state;
+    discovery_mdns_init(&state);
+    discovery_mdns_parse(&state, exact, len, "192.0.2.50");
+    CHECK(state.count == 1 && !state.serial[0][0]);
+    free(exact);
+}
+
 static void test_mdns(void) {
     unsigned char pkt[1024];
     memset(pkt, 0, sizeof pkt);
@@ -112,6 +129,7 @@ static void test_mdns(void) {
 int main(void) {
     test_ssdp_rootdesc();
     test_mdns();
+    test_txt_at_the_end();
     if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
     puts("discovery tests passed");
     return 0;

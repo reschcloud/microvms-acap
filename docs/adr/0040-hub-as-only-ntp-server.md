@@ -1,6 +1,6 @@
 # 0040 – The Hub is the only configured NTP server of added cameras
 
-- Status: accepted
+- Status: accepted, server answers refined by 0045
 - Date: 2026-12-18
 
 ## Context

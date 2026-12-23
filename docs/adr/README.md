@@ -43,10 +43,12 @@ rewritten; a changed decision gets a new ADR that supersedes the old one.
 | [0035](0035-record-on-a-live-marker-via-action-rule.md) | Record on a live marker through an action rule | accepted, duration choices extended by 0037 |
 | [0036](0036-two-manifests-for-axis-os-11-to-13.md) | One binary, two manifests: AXIS OS 11.11 to 13 | accepted |
 | [0037](0037-short-live-marker-recording.md) | Shorter recording duration (30 seconds) for live markers | accepted |
-| [0038](0038-external-cameras-at-the-hub.md) | External cameras through the Hub with direct media streams | accepted, NTP failure handling and discovery refined by 0039, NTP server list superseded by 0040, proxy allow-list refined by 0042 |
+| [0038](0038-external-cameras-at-the-hub.md) | External cameras through the Hub with direct media streams | accepted, NTP failure handling and discovery refined by 0039, NTP server list superseded by 0040, proxy allow-list refined by 0042, account refined by 0046 |
 | [0039](0039-hub-discovery-and-ntp-fallback.md) | Automatic Axis camera discovery and best-effort NTP setup | accepted, NTP server list superseded by 0040 |
-| [0040](0040-hub-as-only-ntp-server.md) | The Hub is the only configured NTP server of added cameras | accepted |
+| [0040](0040-hub-as-only-ntp-server.md) | The Hub is the only configured NTP server of added cameras | accepted, server answers refined by 0045 |
 | [0041](0041-stream-diagnostics-and-ws-fallback.md) | Stream diagnostics in the app log and ws/wss fallback | accepted, fallback refined by 0043, proxy log lines by 0044 |
 | [0042](0042-exact-allow-list-in-the-hub-proxy.md) | The Hub proxy forwards only exactly described calls | accepted |
 | [0043](0043-streams-recover-by-themselves.md) | Streams notice their own failure and recover without a click | accepted |
 | [0044](0044-camera-service-with-worker-threads.md) | The camera service answers requests side by side | accepted |
+| [0045](0045-honest-ntp-server.md) | The Hub's NTP server tells how good its clock is | accepted |
+| [0046](0046-one-account-per-hub.md) | Every Hub uses its own account on external cameras | accepted |

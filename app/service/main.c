@@ -48,6 +48,8 @@
 #define DATA_DIR "localdata"
 #define DATA_FILE DATA_DIR "/bookmarks.json"
 #define SOURCES_FILE DATA_DIR "/sources.json"
+#define HUB_ID_FILE DATA_DIR "/hub-id"
+#define DISCOVER_MS 12000       /* looking closer at found cameras ends here */
 #define STATS_SCRIPT "./microvms-stats"
 #define BODY_MAX 65536
 #define API_BODY_LIMIT (8 * 1024 * 1024)
@@ -451,6 +453,9 @@ static void link_leave(const char *id, const char *down) {
     pthread_mutex_unlock(&link_lock);
 }
 
+/* A tighter limit for the calls of this thread (discovery), 0 = none. */
+static _Thread_local long call_limit_ms;
+
 static int http_request(const source *src, const char *method, const char *path,
                         const char *body, const char *content_type,
                         const char *username, const char *password, http_result *out) {
@@ -467,6 +472,7 @@ static int http_request(const source *src, const char *method, const char *path,
     int is_post = method && strcmp(method, "GET") != 0;
     curl_common(curl, url, username, password);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
+    if (call_limit_ms > 0) curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, call_limit_ms);
     if (is_post) {
         curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
         curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body ? body : "");
@@ -654,6 +660,32 @@ static int random_password(char out[SOURCE_PASS_MAX + 1]) {
     return 1;
 }
 
+/* Name of this Hub's account on external cameras: "microvms" plus six digits of its
+ * own, so two Hubs can use one camera without replacing each other's password. */
+static int hub_account(char out[15]) {
+    static char id[7];              /* provision_lock held */
+    if (!id[0]) {
+        char text[8] = "";
+        FILE *f = fopen(HUB_ID_FILE, "re");
+        if (f) {
+            if (!fgets(text, sizeof text, f)) text[0] = '\0';
+            fclose(f);
+        }
+        if (strspn(text, "0123456789abcdef") != 6) {
+            unsigned char raw[3];
+            if (!random_bytes(raw, sizeof raw)) return 0;
+            snprintf(text, sizeof text, "%02x%02x%02x", raw[0], raw[1], raw[2]);
+            f = fopen(HUB_ID_FILE, "we");
+            if (!f) return 0;
+            int ok = fputs(text, f) >= 0 && fflush(f) == 0 && fsync(fileno(f)) == 0;
+            if (fclose(f) != 0 || !ok) { unlink(HUB_ID_FILE); return 0; }
+        }
+        memcpy(id, text, 6);
+    }
+    snprintf(out, 15, "microvms%s", id);
+    return 1;
+}
+
 static void form_add(sbuf *b, const char *key, const char *val) {
     if (b->len) sbuf_add(b, "&");
     sbuf_add(b, key);
@@ -727,6 +759,19 @@ static const char *probe_version(const source *src, const char *user, const char
     return NULL;
 }
 
+/* Best effort: also cleans up when a camera cannot be added after all. */
+static void remove_remote_account(const source *src, const char *root_user, const char *root_pass) {
+    sbuf del;
+    sbuf_init(&del);
+    form_add(&del, "action", "remove");
+    form_add(&del, "user", src->username);
+    http_result d;
+    http_request(src, "POST", "/axis-cgi/pwdgrp.cgi", del.data,
+                 "application/x-www-form-urlencoded", root_user, root_pass, &d);
+    http_result_free(&d);
+    sbuf_free(&del);
+}
+
 static int create_remote_account(const source *src, const char *root_user, const char *root_pass,
                                  const char *new_pass, const char **error) {
     char pwd[SOURCE_PASS_MAX + 1];
@@ -735,7 +780,7 @@ static int create_remote_account(const source *src, const char *root_user, const
         sbuf body;
         sbuf_init(&body);
         form_add(&body, "action", "add");
-        form_add(&body, "user", "microvms");
+        form_add(&body, "user", src->username);
         form_add(&body, "pwd", pwd);
         form_add(&body, "grp", "users");
         form_add(&body, "sgrp", "admin:operator:viewer:ptz");
@@ -763,17 +808,7 @@ static int create_remote_account(const source *src, const char *root_user, const
         if (attempt == 0) {
             /* The account may already exist from an earlier attempt: remove and recreate
              * so its group rights match what the Hub needs. */
-            sbuf del;
-            sbuf_init(&del);
-            form_add(&del, "action", "remove");
-            form_add(&del, "user", "microvms");
-            http_result d;
-            if (http_request(src, "POST", "/axis-cgi/pwdgrp.cgi", del.data,
-                             "application/x-www-form-urlencoded", root_user, root_pass, &d)) {
-                /* ignore response; the add below reports the real error */
-            }
-            http_result_free(&d);
-            sbuf_free(&del);
+            remove_remote_account(src, root_user, root_pass);
         }
     }
     *error = "account";
@@ -796,34 +831,29 @@ static char *fetch_param_value(const source *src, const char *group, int *status
     return out;
 }
 
-static void probe_source_features(source *src) {
-    src->channels = 1;
-    src->capabilities = SRC_CAP_LIVE | SRC_CAP_ARCHIVE | SRC_CAP_EXPORT | SRC_CAP_SNAPSHOT | SRC_CAP_RULE;
-    int st = 0;
-    char *v = fetch_param_value(src, "Properties.Image.NbrOfViews", &st);
-    if (v) {
-        char *eq = strrchr(v, '=');
-        if (eq) {
-            long n = strtol(eq + 1, NULL, 10);
-            if (n >= 1 && n <= SOURCE_MAX_CHANNELS) src->channels = (int)n;
-        }
+/* Channels and features; whatever cannot be read stays as it was. Returns the HTTP
+ * status of the first call. */
+static int probe_source_features(source *src) {
+    int first = 0;
+    char *v = fetch_param_value(src, "Properties.Image.NbrOfViews", &first);
+    const char *eq = v ? strrchr(v, '=') : NULL;
+    long n = eq ? strtol(eq + 1, NULL, 10) : 0;
+    if (n >= 1 && n <= SOURCE_MAX_CHANNELS) src->channels = (int)n;
+    free(v);
+    if (!first || first == 401 || first == 403) return first;
+    static const struct { const char *group; int cap; } features[] = {
+        { "Properties.PTZ.PTZ", SRC_CAP_PTZ },
+        { "Properties.Audio.Audio", SRC_CAP_AUDIO },
+        { "Properties.LocalStorage.LocalStorage", SRC_CAP_STORAGE },
+    };
+    for (size_t i = 0; i < sizeof features / sizeof *features; i++) {
+        v = fetch_param_value(src, features[i].group, NULL);
+        if (!v) continue;
+        if (strstr(v, "=yes")) src->capabilities |= features[i].cap;
+        else src->capabilities &= ~features[i].cap;
         free(v);
     }
-    v = fetch_param_value(src, "Properties.PTZ.PTZ", &st);
-    if (v) {
-        if (strstr(v, "=yes")) src->capabilities |= SRC_CAP_PTZ;
-        free(v);
-    }
-    v = fetch_param_value(src, "Properties.Audio.Audio", &st);
-    if (v) {
-        if (strstr(v, "=yes")) src->capabilities |= SRC_CAP_AUDIO;
-        free(v);
-    }
-    v = fetch_param_value(src, "Properties.LocalStorage.LocalStorage", &st);
-    if (v) {
-        if (strstr(v, "=yes")) src->capabilities |= SRC_CAP_STORAGE;
-        free(v);
-    }
+    return first;
 }
 
 static int configure_remote_ntp(const source *src, const char *hub_ip, const char **error) {
@@ -846,6 +876,19 @@ static int configure_remote_ntp(const source *src, const char *hub_ip, const cha
     http_result_free(&r);
     if (!good) { *error = "ntp"; return 0; }
     return 1;
+}
+
+/* NTP is best effort: a failure keeps the source usable and is shown with its
+ * reason in the Hub menu instead of blocking the setup (ADR 0039). */
+static void setup_ntp(source *src, const char *hub_ip) {
+    const char *error = NULL;
+    if (!hub_ip[0]) error = "address";
+    else if (!ntp_ok) error = "bind";
+    else if (!configure_remote_ntp(src, hub_ip, &error) && !error) error = "ntp";
+    src->ntp_configured = !error;
+    copy_error_text(src->ntp_error, sizeof src->ntp_error, error);
+    if (error) syslog(LOG_WARNING, "source id=%s ntp not configured (%s, hub %s)", src->id, error, hub_ip[0] ? hub_ip : "-");
+    else syslog(LOG_INFO, "source id=%s ntp configured via hub %s", src->id, hub_ip);
 }
 
 static void measure_source_clock(source *src) {
@@ -1014,20 +1057,30 @@ static void reply_source(FCGX_Request *req, const char *id) {
     sbuf_free(&b);
 }
 
-/* data_lock held: adds the finished source and answers. */
-static void store_source(FCGX_Request *req, source *src) {
+/* data_lock held: adds the finished source and answers; 0 = not stored. */
+static int store_source(FCGX_Request *req, source *src) {
     int used_slots[SOURCES_MAX] = {0};
     for (size_t i = 0; i < cam_sources.count; i++) used_slots[cam_sources.items[i].slot] = 1;
     src->slot = 0;
     while (src->slot < SOURCES_MAX && used_slots[src->slot]) src->slot++;
     int add = sources_add(&cam_sources, src);
-    if (add != STORE_OK) { reply_store_error(req, add); return; }
+    if (add != STORE_OK) { reply_store_error(req, add); return 0; }
     source_status *st = status_of_source(src->id);
     st->online = 1;
     st->last_error[0] = '\0';
     /* A failed write reloads the list from the file, without the new source. */
-    if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return; }
+    if (persist_sources() != STORE_OK) { reply_error(req, 500, "storage"); return 0; }
     reply_source(req, src->id);
+    return 1;
+}
+
+static int url_configured(const char *url) {
+    int found = 0;
+    lock_data();
+    for (size_t i = 0; i < cam_sources.count; i++)
+        if (!strcasecmp(cam_sources.items[i].url, url)) found = 1;
+    unlock_data();
+    return found;
 }
 
 static void create_source(FCGX_Request *req, const char *body) {
@@ -1048,7 +1101,8 @@ static void create_source(FCGX_Request *req, const char *body) {
     if (!random_source_id(src.id) || !random_password(src.password)) { reply_error(req, 500, "random"); return; }
     strcpy(src.name, name);
     if (!source_url_normalize(url, src.url, sizeof src.url)) { reply_error(req, 400, "url"); return; }
-    strcpy(src.username, "microvms");
+    if (url_configured(src.url)) { reply_error(req, 400, "duplicate"); return; }
+    if (!hub_account(src.username)) { reply_error(req, 500, "storage"); return; }
     src.channels = 1;
     src.capabilities = SRC_CAP_LIVE | SRC_CAP_ARCHIVE | SRC_CAP_EXPORT | SRC_CAP_SNAPSHOT | SRC_CAP_RULE;
     src.created_at = src.updated_at = now_ms();
@@ -1071,41 +1125,28 @@ static void create_source(FCGX_Request *req, const char *body) {
     }
     const char *cl = NULL;
     if (!create_remote_account(&src, root_user, root_pass, src.password, &cl)) {
-        syslog(LOG_WARNING, "source create id=%s url=%s microvms account failed: %s", src.id, src.url, cl ? cl : "account");
+        syslog(LOG_WARNING, "source create id=%s url=%s account %s failed: %s", src.id, src.url, src.username, cl ? cl : "account");
         reply_error(req, 502, cl ? cl : "account");
         return;
     }
-    syslog(LOG_INFO, "source create id=%s url=%s account microvms ready", src.id, src.url);
-    /* The microvms account must work and see channels/capabilities. */
-    int st = 0;
-    char *v = fetch_param_value(&src, "Properties.Image.NbrOfViews", &st);
-    if (!v && (st == 401 || st == 403)) { reply_error(req, 502, "account"); return; }
-    free(v);
-    probe_source_features(&src);
+    syslog(LOG_INFO, "source create id=%s url=%s account %s ready", src.id, src.url, src.username);
+    /* The new account must work and see channels and features. */
+    int st = probe_source_features(&src);
+    if (st == 401 || st == 403) {
+        remove_remote_account(&src, root_user, root_pass);
+        reply_error(req, 502, "account");
+        return;
+    }
     snprintf(src.model, sizeof src.model, "%s", model);
     snprintf(src.firmware, sizeof src.firmware, "%s", firmware);
-    /* NTP is best effort: a failure keeps the source usable and is shown
-     * with its reason in the Hub menu instead of blocking the setup. */
-    if (!local_ip[0]) {
-        copy_error_text(src.ntp_error, sizeof src.ntp_error, "address");
-    } else if (!ntp_ok) {
-        copy_error_text(src.ntp_error, sizeof src.ntp_error, "bind");
-    } else if (!configure_remote_ntp(&src, local_ip, &cl)) {
-        copy_error_text(src.ntp_error, sizeof src.ntp_error, cl ? cl : "ntp");
-    } else {
-        src.ntp_configured = 1;
-    }
-    if (src.ntp_configured)
-        syslog(LOG_INFO, "source create id=%s ntp configured via hub %s", src.id, local_ip);
-    else
-        syslog(LOG_WARNING, "source create id=%s ntp not configured (%s, hub %s)", src.id,
-               src.ntp_error, local_ip[0] ? local_ip : "-");
+    setup_ntp(&src, local_ip);
     measure_source_clock(&src);
     syslog(LOG_INFO, "source create id=%s model=%s firmware=%s channels=%d caps=0x%x clockOffset=%dms",
            src.id, src.model, src.firmware, src.channels, src.capabilities, src.clock_offset_ms);
     lock_data();
-    store_source(req, &src);
+    int stored = store_source(req, &src);
     unlock_data();
+    if (!stored) remove_remote_account(&src, root_user, root_pass);
 }
 
 /* data_lock held */
@@ -1159,9 +1200,12 @@ static void test_source(FCGX_Request *req, const char *body) {
     source copy, *src = &copy;
     if (!source_copy(id, src)) { reply_error(req, 404, "not_found"); return; }
     char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
+    char local_ip[64] = "";
     int st = 0;
+    link_enter(id, 1);
     const char *err = probe_version(src, src->username, src->password, model, sizeof model,
-                                    firmware, sizeof firmware, NULL, 0, &st);
+                                    firmware, sizeof firmware, local_ip, sizeof local_ip, &st);
+    link_leave(id, err && !st ? err : NULL);
     set_source_status(id, err ? 0 : 1, err);
     if (err) {
         syslog(LOG_WARNING, "source test id=%s url=%s failed: %s", id, src->url, err);
@@ -1171,6 +1215,8 @@ static void test_source(FCGX_Request *req, const char *body) {
     syslog(LOG_INFO, "source test id=%s url=%s ok model=%s firmware=%s", id, src->url, model, firmware);
     if (model[0]) snprintf(src->model, sizeof src->model, "%s", model);
     if (firmware[0]) snprintf(src->firmware, sizeof src->firmware, "%s", firmware);
+    probe_source_features(src);
+    if (!src->ntp_configured) setup_ntp(src, local_ip);
     measure_source_clock(src);
     lock_data();
     source *now = sources_find(&cam_sources, id);
@@ -1178,6 +1224,10 @@ static void test_source(FCGX_Request *req, const char *body) {
     else {
         memcpy(now->model, src->model, sizeof now->model);
         memcpy(now->firmware, src->firmware, sizeof now->firmware);
+        now->channels = src->channels;
+        now->capabilities = src->capabilities;
+        now->ntp_configured = src->ntp_configured;
+        memcpy(now->ntp_error, src->ntp_error, sizeof now->ntp_error);
         now->clock_offset_ms = src->clock_offset_ms;
         if (persist_sources() != STORE_OK) reply_error(req, 500, "storage");
         else reply_source(req, id);
@@ -1357,7 +1407,9 @@ static int url_host_is(const char *url, const char *ip) {
     const char *p = strstr(url, "://");
     if (!p) return 0;
     p += 3;
-    size_t n = strcspn(p, ":/?#");
+    size_t n = strcspn(p, ":/?#@\\");
+    /* "http://<ip>@elsewhere/" names another host. */
+    if (p[n] == '@' || p[n] == '\\' || memchr(p, '@', strcspn(p, "/?#"))) return 0;
     return strlen(ip) == n && !strncmp(p, ip, n);
 }
 
@@ -1397,7 +1449,10 @@ static void handle_discover(FCGX_Request *req) {
         copy_error_text(serial, sizeof serial, d->serial);
         copy_error_text(name, sizeof name, d->name);
 
-        if (d->location[0] && url_host_is(d->location, d->ip)
+        /* Many cameras or slow ones: the rest is listed as announced, not looked at. */
+        int64_t left = t0 + DISCOVER_MS - mono_ms();
+        call_limit_ms = left < 2500 ? (long)left : 2500L;
+        if (left > 200 && d->location[0] && url_host_is(d->location, d->ip)
             && (!strncmp(d->location, "http://", 7) || !strncmp(d->location, "https://", 8))) {
             source tmp;
             memset(&tmp, 0, sizeof tmp);
@@ -1417,7 +1472,12 @@ static void handle_discover(FCGX_Request *req) {
         char url[SOURCE_URL_MAX + 1] = "";
         char wins[SOURCE_URL_MAX + 1];
         int has_port = d->port > 0 && d->port != 80 && d->port != 443;
+        if (has_port) snprintf(wins, sizeof wins, "http://%s:%d", d->ip, d->port);
+        else snprintf(wins, sizeof wins, "http://%s", d->ip);
         for (int scheme = 0; scheme < 2 && !url[0]; scheme++) {
+            left = t0 + DISCOVER_MS - mono_ms();
+            if (left <= 200) break;
+            call_limit_ms = left < 2500 ? (long)left : 2500L;
             if (has_port) snprintf(wins, sizeof wins, "%s://%s:%d", scheme ? "http" : "https", d->ip, d->port);
             else snprintf(wins, sizeof wins, "%s://%s", scheme ? "http" : "https", d->ip);
             source probe;
@@ -1443,6 +1503,7 @@ static void handle_discover(FCGX_Request *req) {
             }
             http_result_free(&r);
         }
+        if (!url[0] && left <= 200) copy_error_text(url, sizeof url, wins);
         if (!url[0]) {
             syslog(LOG_WARNING, "discover candidate %s (%s) unreachable over https/http", d->ip, d->source);
             continue;
@@ -1466,6 +1527,7 @@ static void handle_discover(FCGX_Request *req) {
         sbuf_json_string(&out, d->source);
         sbuf_printf(&out, ",\"configured\":%s}", source_configured(d->ip) ? "true" : "false");
     }
+    call_limit_ms = 0;
     sbuf_add(&out, "]}\n");
     if (out.failed) reply_error(req, 500, "memory");
     else reply(req, 200, out.data);
@@ -1543,6 +1605,7 @@ static void handle(FCGX_Request *req) {
     }
     if (ends_with(script, "/discover.cgi")) {
         if (strcmp(method, "GET")) { reply_error(req, 405, "method"); return; }
+        if (!has_csrf(req)) { reply_error(req, 403, "csrf"); return; }   /* scans the network */
         if (pthread_mutex_trylock(&discover_lock)) { reply_error(req, 503, "busy"); return; }
         handle_discover(req);
         pthread_mutex_unlock(&discover_lock);

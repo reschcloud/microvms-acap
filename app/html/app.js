@@ -4767,6 +4767,8 @@
     return state.localRole.admin && state.sourcesAvailable;
   }
 
+  const CLOCK_WARN_MS = 3000;     // below that the shared timeline still fits
+
   function renderSources() {
     const section = $('sourcesSetting');
     const box = $('sourcesList');
@@ -4788,6 +4790,7 @@
         input.maxLength = 64;
         input.autocomplete = 'off';
         input.value = src.name;
+        state.renameInput = input;
         const saveName = async () => {
           if (state.renamingBusy) return;
           const name = input.value.trim();
@@ -4832,6 +4835,9 @@
         parts.push(src.ntpError ? t('sources.ntpFailed', { reason: ntpErrorText(src.ntpError) })
           : t('sources.ntpMissing'));
       }
+      if (Math.abs(src.clockOffsetMs) >= CLOCK_WARN_MS) {
+        parts.push(t('sources.clockOff', { s: Math.round(Math.abs(src.clockOffsetMs) / 1000) }));
+      }
       detail.textContent = parts.filter(Boolean).join(' · ');
       info.appendChild(detail);
       row.appendChild(info);
@@ -4842,7 +4848,7 @@
       rename.addEventListener('click', () => {
         state.renamingSource = src.id;
         renderSources();
-        $('sourcesList').options?.at?.(-1)?.options?.[0]?.focus?.();
+        state.renameInput?.focus?.();
       });
       const test = document.createElement('button');
       test.type = 'button';
@@ -4921,7 +4927,8 @@
     const status = $('discoverStatus');
     if (status) status.textContent = t('sources.scanning');
     try {
-      const res = await fetch('/local/microvms/discover.cgi', { credentials: credentialsMode(), cache: 'no-store' });
+      const res = await fetch('/local/microvms/discover.cgi',
+        { headers: { 'X-Requested-With': 'microvms' }, credentials: credentialsMode(), cache: 'no-store' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       state.discovered = Array.isArray(data?.cameras) ? data.cameras : [];
