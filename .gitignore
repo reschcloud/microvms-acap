@@ -19,3 +19,4 @@ backups/
 /tests/service/test_ntp
 /tests/service/test_discover
 /tests/service/test_proxy
+/tests/service/test_service

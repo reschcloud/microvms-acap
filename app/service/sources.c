@@ -516,9 +516,7 @@ static const char *json_find_value(const char *json, const char *key) {
     return NULL;
 }
 
-int json_string_value(const char *json, const char *key, char *out, size_t outlen) {
-    const char *v = json_find_value(json, key);
-    if (!v || *v != '"' || !out || outlen == 0) return 0;
+static int json_copy_string(const char *v, char *out, size_t outlen) {
     size_t o = 0;
     v++;
     while (*v && *v != '"') {
@@ -544,6 +542,14 @@ int json_string_value(const char *json, const char *key, char *out, size_t outle
     if (*v != '"') return 0;
     out[o] = '\0';
     return 1;
+}
+
+int json_string_value(const char *json, const char *key, char *out, size_t outlen) {
+    if (!out || outlen == 0) return 0;
+    const char *v = json_find_value(json, key);
+    if (v && *v == '"' && json_copy_string(v, out, outlen)) return 1;
+    out[0] = '\0';   /* never leave a half-copied, unterminated value behind */
+    return 0;
 }
 
 int json_int_value(const char *json, const char *key, long *out) {

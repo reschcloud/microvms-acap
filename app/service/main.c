@@ -50,10 +50,18 @@
 #define BODY_MAX 65536
 #define API_BODY_LIMIT (8 * 1024 * 1024)
 #define NTP_PORT 123
+/* A file transfer without at least this rate for this long has stalled. */
+#ifndef STALL_SECONDS
+#define STALL_SECONDS 30L
+#endif
+#define STALL_BYTES 200L
 
 static store markers;
 static sources cam_sources;
 static source_status cam_status[SOURCES_MAX];
+/* The file exists but could not be read: writing now would replace it with an
+ * empty list, so changes are refused until a later read succeeds. */
+static int markers_unread, sources_unread;
 static volatile sig_atomic_t stopping;
 static int ntp_ok;
 
@@ -116,6 +124,7 @@ static void *supervise_stats(void *arg) {
 
 static void load_markers(void) {
     store_init(&markers);
+    markers_unread = 0;
     int r = store_load(&markers, DATA_FILE);
     if (r == STORE_OK) {
         syslog(LOG_INFO, "loaded %zu markers", markers.count);
@@ -126,9 +135,17 @@ static void load_markers(void) {
     snprintf(aside, sizeof aside, DATA_FILE ".broken-%lld", (long long)(now_ms() / 1000));
     if (r == STORE_ERR_CORRUPT && rename(DATA_FILE, aside) == 0)
         syslog(LOG_ERR, "marker file unreadable, moved to %s", aside);
-    else
-        syslog(LOG_ERR, "cannot load markers (%d)", r);
+    else {
+        markers_unread = 1;
+        syslog(LOG_ERR, "cannot load markers (%d), changes are refused", r);
+    }
     store_init(&markers);
+}
+
+/* Tries a store again that could not be read before. */
+static int markers_ready(void) {
+    if (markers_unread) load_markers();
+    return !markers_unread;
 }
 
 static int persist(void) {
@@ -148,6 +165,7 @@ static void reset_statuses(void) {
 static void load_sources(void) {
     sources_init(&cam_sources);
     reset_statuses();
+    sources_unread = 0;
     int r = sources_load(&cam_sources, SOURCES_FILE);
     if (r == STORE_OK) {
         syslog(LOG_INFO, "loaded %zu external sources", cam_sources.count);
@@ -157,9 +175,16 @@ static void load_sources(void) {
     snprintf(aside, sizeof aside, SOURCES_FILE ".broken-%lld", (long long)(now_ms() / 1000));
     if (r == STORE_ERR_CORRUPT && rename(SOURCES_FILE, aside) == 0)
         syslog(LOG_ERR, "source file unreadable, moved to %s", aside);
-    else
-        syslog(LOG_ERR, "cannot load sources (%d)", r);
+    else {
+        sources_unread = 1;
+        syslog(LOG_ERR, "cannot load sources (%d), changes are refused", r);
+    }
     sources_init(&cam_sources);
+}
+
+static int sources_ready(void) {
+    if (sources_unread) load_sources();
+    return !sources_unread;
 }
 
 static int persist_sources(void) {
@@ -245,6 +270,12 @@ static size_t curl_buf_write(char *ptr, size_t size, size_t nmemb, void *userdat
     return n;
 }
 
+/* Common to every upstream call: same checks, same timeouts, ends on SIGTERM. */
+static int curl_progress(void *arg, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un) {
+    (void)arg; (void)dt; (void)dn; (void)ut; (void)un;
+    return stopping ? 1 : 0;
+}
+
 static void http_result_init(http_result *r) {
     memset(r, 0, sizeof *r);
     sbuf_init(&r->body);
@@ -305,6 +336,8 @@ static int http_request(const source *src, const char *method, const char *path,
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 25L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Micro VMS Hub");
     if (is_post) {
         curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
@@ -346,6 +379,7 @@ typedef struct {
     FCGX_Request *req;
     int headers_sent;
     long status;
+    long long length;            /* Content-Length of the camera, -1 = unknown */
     char content_type[128];
     const char *response_type;   /* what the browser is told (ADR 0042) */
 } stream_ctx;
@@ -361,7 +395,12 @@ static size_t curl_header_cb(char *ptr, size_t size, size_t nmemb, void *userdat
         const char *sp = strchr(line, ' ');
         ctx->status = sp ? strtol(sp + 1, NULL, 10) : 0;
         ctx->content_type[0] = '\0';
+        ctx->length = -1;
         ctx->headers_sent = 0;
+    } else if (!strncasecmp(line, "Content-Length:", 15)) {
+        char *end;
+        long long v = strtoll(line + 15, &end, 10);
+        if (end != line + 15 && v >= 0) ctx->length = v;
     } else if (!strncasecmp(line, "Content-Type:", 13)) {
         const char *v = line + 13;
         while (*v == ' ' || *v == '\t') v++;
@@ -380,17 +419,44 @@ static size_t curl_stream_write(char *ptr, size_t size, size_t nmemb, void *user
         long st = ctx->status ? ctx->status : 502;
         /* An error page instead of the file: the caller answers with 502. */
         if (st < 200 || st >= 300 || !proxy_file_type_ok(ctx->content_type)) return 0;
-        FCGX_FPrintF(ctx->req->out, "Status: %ld OK\r\nContent-Type: %s\r\n"
-                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n", st, ctx->response_type);
+        /* With the length the browser notices a cut transfer by itself. */
+        FCGX_FPrintF(ctx->req->out, "Status: %ld OK\r\n", st);
+        if (ctx->length >= 0) FCGX_FPrintF(ctx->req->out, "Content-Length: %lld\r\n", ctx->length);
+        FCGX_FPrintF(ctx->req->out, "Content-Type: %s\r\n"
+                     "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n", ctx->response_type);
         ctx->headers_sent = 1;
     }
     if (FCGX_PutStr(ptr, (int)n, ctx->req->out) < 0) return 0;
     return n;
 }
 
-static void proxy_stream(FCGX_Request *req, const source *src, const char *path, const char *response_type) {
+/* Outcome of the last file transfers. The status line is gone before a transfer
+ * can fail, and a camera often sends no length, so the browser asks afterwards. */
+#define TRANSFERS_MAX 16
+#define TRANSFER_ID_LEN 16
+static struct { char id[TRANSFER_ID_LEN + 1]; int ok; } transfers[TRANSFERS_MAX];
+static size_t transfers_next;
+
+static void transfer_done(const char *id, int ok) {
+    if (!id[0]) return;
+    strcpy(transfers[transfers_next].id, id);
+    transfers[transfers_next].ok = ok;
+    transfers_next = (transfers_next + 1) % TRANSFERS_MAX;
+}
+
+static void handle_transfer_state(FCGX_Request *req, const char *id) {
+    const char *state = "unknown";
+    for (size_t i = 0; i < TRANSFERS_MAX; i++)
+        if (!strcmp(transfers[i].id, id)) state = transfers[i].ok ? "ok" : "failed";
+    char json[48];
+    snprintf(json, sizeof json, "{\"state\":\"%s\"}\n", state);
+    reply(req, 200, json);
+}
+
+/* Returns NULL when the whole file went through, else an error code. */
+static const char *proxy_stream(FCGX_Request *req, const source *src, const char *path, const char *response_type) {
     CURL *curl = curl_easy_init();
-    if (!curl) { reply_error(req, 502, "unreachable"); return; }
+    if (!curl) { reply_error(req, 502, "unreachable"); return "unreachable"; }
     char url[SOURCE_URL_MAX + 2048];
     snprintf(url, sizeof url, "%s%s", src->url, path);
     char userpwd[SOURCE_USER_MAX + SOURCE_PASS_MAX + 4];
@@ -403,24 +469,34 @@ static void proxy_stream(FCGX_Request *req, const source *src, const char *path,
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_PATH_AS_IS, 1L);   /* send exactly the checked path */
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 5L);
+    /* No total limit for a long export, but a dead connection must end. */
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, STALL_BYTES);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, STALL_SECONDS);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, curl_progress);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "Micro VMS Hub");
     curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
     stream_ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.req = req;
+    ctx.length = -1;
     ctx.response_type = response_type;
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl_header_cb);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &ctx);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curl_stream_write);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
     CURLcode rc = curl_easy_perform(curl);
+    curl_easy_cleanup(curl);
     if (!ctx.headers_sent) {
         /* No answer at all, or an answer that is not the file. */
-        reply_error(req, 502, rc != CURLE_OK && !ctx.status ? curl_error_code(rc) : "upstream");
+        const char *code = ctx.status == 401 || ctx.status == 403 ? "auth"
+            : rc != CURLE_OK && !ctx.status ? curl_error_code(rc) : "upstream";
+        reply_error(req, 502, code);
+        return code;
     }
-    curl_easy_cleanup(curl);
+    return rc == CURLE_OK ? NULL : curl_error_code(rc);
 }
 
 /* ------------------------------------------------------------ helpers */
@@ -677,6 +753,7 @@ static int random_id(char out[STORE_ID_LEN + 1]) {
 }
 
 static void handle_list(FCGX_Request *req) {
+    if (!markers_ready()) { reply_error(req, 500, "storage"); return; }
     sbuf b;
     sbuf_init(&b);
     store_to_json(&markers, &b);
@@ -691,6 +768,7 @@ static int field_int(const char *body, const char *key, int64_t *out) {
 }
 
 static void handle_edit(FCGX_Request *req, const char *body) {
+    if (!markers_ready()) { reply_error(req, 500, "storage"); return; }
     const char *user = FCGX_GetParam("REMOTE_USER", req->envp);
     char op[16], id[STORE_ID_LEN + 1], text[STORE_TEXT_MAX + 1], source[STORE_SOURCE_MAX + 1];
     int64_t channel, time, before;
@@ -746,6 +824,7 @@ static void handle_edit(FCGX_Request *req, const char *body) {
 /* ------------------------------------------------------------ source handlers */
 
 static void handle_sources_list(FCGX_Request *req) {
+    if (!sources_ready()) { reply_error(req, 500, "storage"); return; }
     sbuf b;
     sbuf_init(&b);
     sources_to_public_json(&cam_sources, cam_status, &b);
@@ -766,6 +845,7 @@ static void set_source_status(size_t index, int online, const char *error) {
 static void handle_sources_edit(FCGX_Request *req, const char *body) {
     char op[16];
     if (form_get(body, "op", op, sizeof op) != 1) { reply_error(req, 400, "op"); return; }
+    if (!sources_ready()) { reply_error(req, 500, "storage"); return; }
     if (!strcmp(op, "create")) {
         char name[SOURCE_NAME_MAX + 1], url[SOURCE_URL_MAX + 1], root_user[SOURCE_USER_MAX + 1], root_pass[SOURCE_PASS_MAX + 1];
         if (form_get(body, "name", name, sizeof name) != 1 || !source_name_valid(name)
@@ -908,7 +988,7 @@ static void handle_sources_edit(FCGX_Request *req, const char *body) {
         }
         source *src = sources_find(&cam_sources, id);
         if (!src) { reply_error(req, 404, "not_found"); return; }
-        char model[SOURCE_MODEL_MAX + 1], firmware[SOURCE_FIRMWARE_MAX + 1];
+        char model[SOURCE_MODEL_MAX + 1] = "", firmware[SOURCE_FIRMWARE_MAX + 1] = "";
         int st = 0;
         const char *err = probe_version(src, src->username, src->password, model, sizeof model,
                                         firmware, sizeof firmware, NULL, 0, &st);
@@ -942,7 +1022,12 @@ static void handle_vapix(FCGX_Request *req) {
     const char *method = FCGX_GetParam("REQUEST_METHOD", req->envp);
     const char *query = FCGX_GetParam("QUERY_STRING", req->envp);
     if (!method || !query) { reply_error(req, 400, "request"); return; }
-    char source_id[SOURCE_ID_LEN + 1], url[4096];
+    char source_id[SOURCE_ID_LEN + 1], url[4096], transfer[TRANSFER_ID_LEN + 1] = "";
+    if (form_get(query, "transfer", transfer, sizeof transfer) != 0 && !id_valid(transfer)) {
+        reply_error(req, 400, "invalid");
+        return;
+    }
+    if (transfer[0] && !strstr(query, "url=")) { handle_transfer_state(req, transfer); return; }
     if (form_get(query, "source", source_id, sizeof source_id) != 1 || !source_id_valid(source_id)
         || form_get(query, "url", url, sizeof url) != 1) {
         reply_error(req, 400, "invalid");
@@ -964,10 +1049,13 @@ static void handle_vapix(FCGX_Request *req) {
     int64_t t0 = mono_ms();
     if (rule.stream) {
         syslog(LOG_INFO, "vapix stream source=%s method=%s path=%.*s", source_id, method, path_len, url);
-        proxy_stream(req, src, url, rule.response_type);
-        set_source_status(index, 1, "");
-        syslog(LOG_INFO, "vapix stream source=%s path=%.*s finished in %lld ms", source_id, path_len, url,
-               (long long)(mono_ms() - t0));
+        const char *failed = proxy_stream(req, src, url, rule.response_type);
+        transfer_done(transfer, !failed);
+        /* A camera that answered is online, whatever became of the file. */
+        if (failed && strcmp(failed, "upstream")) set_source_status(index, 0, failed);
+        else set_source_status(index, 1, "");
+        syslog(failed ? LOG_WARNING : LOG_INFO, "vapix stream source=%s path=%.*s %s after %lld ms", source_id,
+               path_len, url, failed ? failed : "finished", (long long)(mono_ms() - t0));
         return;
     }
     http_result r;

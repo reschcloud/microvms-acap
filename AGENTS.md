@@ -122,7 +122,8 @@ can be exercised with curl against `/local/microvms/bookmarks.cgi` and
 - `node --test tests/app.test.cjs` with Node 22 (no `npm install`) covers mocked VAPIX,
   playback/export logic and `markers.js`.
 - `make -C tests/service` builds and runs the marker store, source store, NTP packet,
-  proxy rule and discovery parser tests with the host C compiler (with ASan/UBSan where available).
+  proxy rule and discovery parser tests, and runs the service itself against a mock camera
+  (`test_service.c`, needs libcurl headers and python3), with the host C compiler (with ASan/UBSan where available).
 - A static preview needs mocked API responses; it does not verify streaming or export.
   Playback/export checks need a camera with recordings on configured SD/NAS storage.
 - Camera smoke test: install/start the app and check storage, live view, archive jump,

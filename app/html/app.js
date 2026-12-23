@@ -250,6 +250,7 @@
     }
     const method = String(opts.method || 'GET').toUpperCase();
     const params = new URLSearchParams({ source: sourceId, url });
+    if (opts.transfer) params.set('transfer', opts.transfer);
     const headers = { ...(opts.headers || {}), 'X-Requested-With': 'microvms' };
     return fetch(`/local/microvms/vapix.cgi?${params}`, {
       method,
@@ -258,6 +259,40 @@
       signal: opts.signal,
       credentials: credentialsMode(),
       cache: 'no-store',
+    });
+  }
+
+  /** 16 hex digits naming one file transfer through the hub; '' for the local camera. */
+  function newTransfer(sourceId) {
+    if (!sourceId || sourceId === 'local') return '';
+    return Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+  }
+
+  /**
+   * A file cut off between camera and hub ends like a complete one: the status line
+   * was sent long before. The hub knows better, so ask it before trusting the file.
+   */
+  async function assertTransferComplete(transfer, signal) {
+    if (!transfer) return;
+    const res = await fetch(`/local/microvms/vapix.cgi?transfer=${transfer}`, {
+      headers: { 'X-Requested-With': 'microvms' }, credentials: credentialsMode(), cache: 'no-store', signal,
+    });
+    const answer = res.ok ? await res.json() : null;
+    if (answer?.state !== 'ok') throw new Error(t('exp.truncated'));
+  }
+
+  /** The same bytes, but the stream fails at its end if the transfer was cut off. */
+  function checkedBody(body, transfer, signal) {
+    if (!transfer) return body;
+    const reader = body.getReader();
+    return new ReadableStream({
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (!done) { controller.enqueue(value); return; }
+        await assertTransferComplete(transfer, signal);
+        controller.close();
+      },
+      cancel: (reason) => reader.cancel(reason),
     });
   }
 
@@ -489,7 +524,8 @@
    * browser-native downloads, whose bytes no page can see (ADR 0028).
    */
   async function fetchCameraFile(url, { signal, onProgress, failMessage, source = 'local' } = {}) {
-    const res = await sourceFetch(source, url, { signal });
+    const transfer = newTransfer(source);
+    const res = await sourceFetch(source, url, { signal, transfer });
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
       await res.body?.cancel?.();
@@ -507,6 +543,7 @@
       recordDownload(value.byteLength);
       onProgress?.(bytes);
     }
+    await assertTransferComplete(transfer, signal);
     return { blob: new Blob(chunks, { type }), bytes };
   }
 
@@ -3450,13 +3487,14 @@
   async function exportMerged(chosen, base, signal, clipChannel, { includeAudio = true, label = '', source = 'local' } = {}) {
     const a = chosen[0].s;
     const sources = chosen.map((c, i) => async () => {
-      const res = await sourceFetch(source, exportUrl(c, `${base}_part${i + 1}`), { signal });
+      const transfer = newTransfer(source);
+      const res = await sourceFetch(source, exportUrl(c, `${base}_part${i + 1}`), { signal, transfer });
       const type = res.headers.get('content-type') || '';
       if (!res.ok || !res.body || /xml|html|json|text\/plain/i.test(type)) {
         await res.body?.cancel();
         throw new Error(t('exp.partFailed', { n: i + 1, status: res.status }));
       }
-      return res.body;
+      return checkedBody(res.body, transfer, signal);
     });
     const titleParts = [$('deviceName').textContent || 'Axis'];
     if (clipChannel) titleParts.push(clipChannel);
